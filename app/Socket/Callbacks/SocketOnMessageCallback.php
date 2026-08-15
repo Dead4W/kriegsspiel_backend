@@ -1170,47 +1170,12 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                             ->where('room_id', $currentConnection->room_id)
                             ->where('team', $message['team'])
                             ->get();
+                        $isPlayerRoomMap = (bool) ($room->options['isPlayerRoomMap'] ?? false);
+                        $directViewTeam = (string) $message['team'];
 
                         foreach ($roomMapsTeam as $roomMapTeam) {
-                            \App\Models\RoomMapItem::query()
-                                ->where('room_map_id', $roomMapTeam->id)
-                                ->where('type', RoomMapItemsService::TYPE_UNIT)
-                                ->where('data->directView', true)
-                                ->where(function ($query) use ($message) {
-                                    $query->where('data->team', '!=', $message['team']);
-                                })
-                                ->delete();
-
-                            $directViewUuids = array_values(array_filter(array_map(
-                                fn ($packet) => is_array($packet) && isset($packet['unit']['id'])
-                                    ? (string) $packet['unit']['id']
-                                    : null,
-                                (array) ($message['data'] ?? [])
-                            )));
-                            $roomMapTeamUnits = \App\Models\RoomMapItem::query()
-                                ->where('room_map_id', $roomMapTeam->id)
-                                ->where('type', RoomMapItemsService::TYPE_UNIT)
-                                ->where(function ($query) use ($directViewUuids) {
-                                    $query
-                                        ->whereIn('item_id', $directViewUuids)
-                                        ->orWhere('data->directView', true);
-                                })
-                                ->get()
-                                ->pluck('data', 'item_id')
-                                ->toArray();
-
-                            $wasDirectViewByUnitId = [];
-                            foreach ($roomMapTeamUnits as &$roomMapTeamUnit) {
-                                $unitId = (string) ($roomMapTeamUnit['id'] ?? '');
-                                if ($unitId !== '') {
-                                    $wasDirectViewByUnitId[$unitId] = (bool) ($roomMapTeamUnit['directView'] ?? false);
-                                }
-                                $roomMapTeamUnit['directView'] = false;
-                                $roomMapTeamUnit['isDirectChain'] = false;
-                            }
-                            unset($roomMapTeamUnit);
-                            $isPlayerRoomMap = (bool) ($room->options['isPlayerRoomMap'] ?? false);
                             $roomMapMessageDatas = [];
+                            $visibleUnitIds = [];
                             foreach ((array) ($message['data'] ?? []) as $packet) {
                                 if (!is_array($packet) || !isset($packet['unit']) || !is_array($packet['unit'])) {
                                     continue;
@@ -1234,6 +1199,58 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                                 }
                                 unset($messageData['seenRoomUserIds']);
 
+                                $visibleUnitIds[] = (string) $messageData['id'];
+                                $packetData = [
+                                    'unit' => $messageData,
+                                ];
+                                if ($messageFrames !== null) {
+                                    $packetData['frames'] = $messageFrames;
+                                }
+                                $roomMapMessageDatas[] = $packetData;
+                            }
+
+                            $removedUnitIds = $this->collectLostDirectViewRemovals(
+                                (int) $roomMapTeam->id,
+                                $directViewTeam,
+                                $visibleUnitIds,
+                            );
+                            if ($removedUnitIds) {
+                                RoomMapItem::query()
+                                    ->where('room_map_id', $roomMapTeam->id)
+                                    ->where('type', RoomMapItemsService::TYPE_UNIT)
+                                    ->whereIn('item_id', $removedUnitIds)
+                                    ->delete();
+                            }
+
+                            $roomMapTeamUnits = \App\Models\RoomMapItem::query()
+                                ->where('room_map_id', $roomMapTeam->id)
+                                ->where('type', RoomMapItemsService::TYPE_UNIT)
+                                ->where(function ($query) use ($visibleUnitIds) {
+                                    if ($visibleUnitIds) {
+                                        $query
+                                            ->whereIn('item_id', $visibleUnitIds)
+                                            ->orWhere('data->directView', true);
+                                    } else {
+                                        $query->where('data->directView', true);
+                                    }
+                                })
+                                ->get()
+                                ->pluck('data', 'item_id')
+                                ->toArray();
+
+                            $wasDirectViewByUnitId = [];
+                            foreach ($roomMapTeamUnits as &$roomMapTeamUnit) {
+                                $unitId = (string) ($roomMapTeamUnit['id'] ?? '');
+                                if ($unitId !== '') {
+                                    $wasDirectViewByUnitId[$unitId] = (bool) ($roomMapTeamUnit['directView'] ?? false);
+                                }
+                                $roomMapTeamUnit['directView'] = false;
+                                $roomMapTeamUnit['isDirectChain'] = false;
+                            }
+                            unset($roomMapTeamUnit);
+
+                            foreach ($roomMapMessageDatas as $packetData) {
+                                $messageData = $packetData['unit'];
                                 if (isset($roomMapTeamUnits[$messageData['id']])) {
                                     foreach ($messageData as $unitKey => $unitValue) {
                                         $roomMapTeamUnits[$messageData['id']][$unitKey] = $unitValue;
@@ -1244,14 +1261,6 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                                 $roomMapTeamUnits[$messageData['id']]['directView'] = true;
                                 $roomMapTeamUnits[$messageData['id']]['isDirectChain'] =
                                     (bool) ($messageData['isDirectChain'] ?? false);
-
-                                $packetData = [
-                                    'unit' => $messageData,
-                                ];
-                                if ($messageFrames !== null) {
-                                    $packetData['frames'] = $messageFrames;
-                                }
-                                $roomMapMessageDatas[] = $packetData;
                             }
 
                             $hiddenUnitUpdates = [];
@@ -1263,13 +1272,10 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                                     continue;
                                 }
 
-                                $positionChanged = $this->applyLastMoveTargetForHiddenDirectViewUnit($roomMapTeamUnit);
-                                $hadCommands = is_array($roomMapTeamUnit['commands'] ?? null) && count($roomMapTeamUnit['commands']) > 0;
+                                $this->applyLastMoveTargetForHiddenDirectViewUnit($roomMapTeamUnit);
                                 $roomMapTeamUnit['commands'] = [];
-
-                                if (!$positionChanged && !$hadCommands) {
-                                    continue;
-                                }
+                                $roomMapTeamUnit['directView'] = false;
+                                $roomMapTeamUnit['isDirectChain'] = false;
 
                                 $hiddenUnitUpdates[] = [
                                     'type' => 'unit',
@@ -1279,6 +1285,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                                         'team' => $roomMapTeamUnit['team'] ?? null,
                                         'pos' => $roomMapTeamUnit['pos'] ?? null,
                                         'angle' => $roomMapTeamUnit['angle'] ?? null,
+                                        'directView' => false,
                                         'isDirectChain' => false,
                                         'commands' => [],
                                     ],
@@ -1286,17 +1293,27 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                             }
                             unset($roomMapTeamUnit);
 
+                            $roomMapMessages = [];
+                            if ($removedUnitIds) {
+                                $roomMapMessages[] = [
+                                    'type' => 'unit-remove',
+                                    'data' => $removedUnitIds,
+                                ];
+                            }
                             $roomMapMessage = $message;
                             $roomMapMessage['data'] = $roomMapMessageDatas;
+                            $roomMapMessages[] = $roomMapMessage;
+                            foreach ($hiddenUnitUpdates as $unitUpdate) {
+                                $roomMapMessages[] = $unitUpdate;
+                            }
+
                             if ($roomMapTeam->user_id) {
-                                $messagesByTeamUser[$message['team']][$roomMapTeam->user_id][] = $roomMapMessage;
-                                foreach ($hiddenUnitUpdates as $unitUpdate) {
-                                    $messagesByTeamUser[$message['team']][$roomMapTeam->user_id][] = $unitUpdate;
+                                foreach ($roomMapMessages as $roomMapOutgoing) {
+                                    $messagesByTeamUser[$message['team']][$roomMapTeam->user_id][] = $roomMapOutgoing;
                                 }
                             } else {
-                                $messagesByTeam[$message['team']][] = $roomMapMessage;
-                                foreach ($hiddenUnitUpdates as $unitUpdate) {
-                                    $messagesByTeam[$message['team']][] = $unitUpdate;
+                                foreach ($roomMapMessages as $roomMapOutgoing) {
+                                    $messagesByTeam[$message['team']][] = $roomMapOutgoing;
                                 }
                             }
                             foreach ($roomMapTeamUnits as $roomMapTeamUnit) {
@@ -1862,6 +1879,42 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                 ]
             );
         }
+    }
+
+    /**
+     * Contacts that left this map's current view and should be dropped.
+     * Own fighting units stay as last-known state; enemies and couriers do not.
+     *
+     * @param array<int, string> $visibleUnitIds
+     * @return array<int, string>
+     */
+    private function collectLostDirectViewRemovals(int $roomMapId, string $team, array $visibleUnitIds): array
+    {
+        $previous = RoomMapItem::query()
+            ->where('room_map_id', $roomMapId)
+            ->where('type', RoomMapItemsService::TYPE_UNIT)
+            ->where('data->directView', true)
+            ->get();
+
+        $visible = array_fill_keys($visibleUnitIds, true);
+        $removed = [];
+        foreach ($previous as $item) {
+            $unitId = (string) $item->item_id;
+            if (isset($visible[$unitId])) {
+                continue;
+            }
+
+            $data = is_array($item->data) ? $item->data : [];
+            $isOwnFightingUnit = (string) ($data['team'] ?? '') === $team
+                && (string) ($data['type'] ?? '') !== 'messenger';
+            if ($isOwnFightingUnit) {
+                continue;
+            }
+
+            $removed[] = $unitId;
+        }
+
+        return array_values(array_unique($removed));
     }
 
     private function applyLastMoveTargetForHiddenDirectViewUnit(array &$unitData): bool
