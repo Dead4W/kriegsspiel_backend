@@ -38,6 +38,9 @@ Route::middleware(DisableCors::class)->group(function () {
         Route::get('user/auth', [\App\Http\Controllers\UserController::class, 'auth']);
         Route::patch('user/nickname', [\App\Http\Controllers\UserController::class, 'changeNickname']);
         Route::get('user/rooms', [\App\Http\Controllers\UserController::class, 'rooms']);
+        Route::get('worker/available', [\App\Http\Controllers\WorkerController::class, 'available']);
+        Route::post('worker/heartbeat', [\App\Http\Controllers\WorkerController::class, 'heartbeat']);
+        Route::post('worker/release', [\App\Http\Controllers\WorkerController::class, 'release']);
         Route::prefix('resource-pack')->group(function () {
             Route::get('', [\App\Http\Controllers\ResourcePackController::class, 'index']);
             Route::post('', [\App\Http\Controllers\ResourcePackController::class, 'store']);

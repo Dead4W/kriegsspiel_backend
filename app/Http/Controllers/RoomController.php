@@ -9,8 +9,10 @@ use App\Models\RoomMap;
 use App\Models\User;
 use App\Services\BotRoomSetupService;
 use App\Services\RoomOptionsService;
+use App\Services\WorkerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class RoomController extends Controller
@@ -86,8 +88,11 @@ class RoomController extends Controller
         ], 201);
     }
 
-    public function createBot(Request $request, BotRoomSetupService $botRoomSetupService): JsonResponse
-    {
+    public function createBot(
+        Request $request,
+        BotRoomSetupService $botRoomSetupService,
+        WorkerService $workerService,
+    ): JsonResponse {
         $data = $request->validate([
             'name' => 'nullable|string|max:255',
             'briefing' => 'nullable|string|max:4000',
@@ -106,36 +111,59 @@ class RoomController extends Controller
 
         $layout = $botRoomSetupService->buildLayout($briefing, $origin);
 
-        $room = new Room();
-        $room->uuid = Str::uuid()->toString();
-        $room->ingame_time = BotRoomSetupService::DEFAULT_TIME;
-        $room->stage = 'planning';
-        $room->name = $name;
-        $room->password = '';
-        $room->admin_key = Str::random(32);
-        $room->red_key = Str::random(32);
-        $room->blue_key = Str::random(32);
-        $room->admin_id = $user->id;
-        $room->resource_pack_id = $selectedResourcePack->id;
-        $room->is_bot = true;
-        $room->options = $layout['options'];
-        $room->save();
+        $room = DB::transaction(function () use (
+            $user,
+            $selectedResourcePack,
+            $name,
+            $layout,
+            $botRoomSetupService,
+            $workerService,
+        ) {
+            $worker = $workerService->reserveFree();
+            if (!$worker) {
+                return null;
+            }
 
-        $room->users()->attach($user->id, [
-            'team' => TeamEnum::BLUE,
-            'is_ready' => false,
-        ]);
+            $room = new Room();
+            $room->uuid = Str::uuid()->toString();
+            $room->ingame_time = BotRoomSetupService::DEFAULT_TIME;
+            $room->stage = 'planning';
+            $room->name = $name;
+            $room->password = '';
+            $room->admin_key = Str::random(32);
+            $room->red_key = Str::random(32);
+            $room->blue_key = Str::random(32);
+            $room->admin_id = $user->id;
+            $room->resource_pack_id = $selectedResourcePack->id;
+            $room->is_bot = true;
+            $room->options = $layout['options'];
+            $room->save();
 
-        $roomMaps = [];
-        foreach ([TeamEnum::ADMIN, TeamEnum::RED, TeamEnum::BLUE] as $team) {
-            $roomMap = new RoomMap();
-            $roomMap->room_id = $room->id;
-            $roomMap->team = $team;
-            $roomMap->save();
-            $roomMaps[] = $roomMap;
+            $room->users()->attach($user->id, [
+                'team' => TeamEnum::BLUE,
+                'is_ready' => false,
+            ]);
+
+            $roomMaps = [];
+            foreach ([TeamEnum::ADMIN, TeamEnum::RED, TeamEnum::BLUE] as $team) {
+                $roomMap = new RoomMap();
+                $roomMap->room_id = $room->id;
+                $roomMap->team = $team;
+                $roomMap->save();
+                $roomMaps[] = $roomMap;
+            }
+
+            $botRoomSetupService->seedUnits($roomMaps, $layout, $user->id);
+            $workerService->assign($worker, $room);
+
+            return $room;
+        });
+
+        if (!$room) {
+            return response()->json([
+                'message' => 'no_workers',
+            ], 503);
         }
-
-        $botRoomSetupService->seedUnits($roomMaps, $layout, $user->id);
 
         return response()->json([
             'uuid' => $room->uuid,

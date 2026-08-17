@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * @property int $id
@@ -78,5 +79,10 @@ class Room extends Model
     public function resourcePack(): BelongsTo
     {
         return $this->belongsTo(ResourcePack::class, 'resource_pack_id', 'id');
+    }
+
+    public function worker(): HasOne
+    {
+        return $this->hasOne(Worker::class);
     }
 }
