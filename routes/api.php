@@ -47,6 +47,8 @@ Route::middleware(DisableCors::class)->group(function () {
 
         Route::prefix('room')->group(function() {
             Route::put('', [\App\Http\Controllers\RoomController::class, 'create']);
+            Route::put('bot', [\App\Http\Controllers\RoomController::class, 'createBot']);
+            Route::get('bot', [\App\Http\Controllers\RoomController::class, 'listBotRooms']);
             Route::prefix('{roomUuid}')
                 ->whereUuid('roomUuid')
                 ->group(function() {

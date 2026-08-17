@@ -7,6 +7,7 @@ use App\Models\ResourcePack;
 use App\Models\Room;
 use App\Models\RoomMap;
 use App\Models\User;
+use App\Services\BotRoomSetupService;
 use App\Services\RoomOptionsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -85,6 +86,98 @@ class RoomController extends Controller
         ], 201);
     }
 
+    public function createBot(Request $request, BotRoomSetupService $botRoomSetupService): JsonResponse
+    {
+        $data = $request->validate([
+            'name' => 'nullable|string|max:255',
+            'briefing' => 'nullable|string|max:4000',
+            'frontend_origin' => 'nullable|string|max:255',
+        ]);
+
+        /** @var User $user */
+        $user = auth()->user();
+        $selectedResourcePack = (new ResourcePackController())->getDefaultPack();
+        $briefing = $botRoomSetupService->normalizeBriefing($data['briefing'] ?? null);
+        $origin = $botRoomSetupService->normalizeOrigin($data['frontend_origin'] ?? null);
+        $name = trim((string) ($data['name'] ?? ''));
+        if ($name === '') {
+            $name = BotRoomSetupService::DEFAULT_NAME;
+        }
+
+        $layout = $botRoomSetupService->buildLayout($briefing, $origin);
+
+        $room = new Room();
+        $room->uuid = Str::uuid()->toString();
+        $room->ingame_time = BotRoomSetupService::DEFAULT_TIME;
+        $room->stage = 'planning';
+        $room->name = $name;
+        $room->password = '';
+        $room->admin_key = Str::random(32);
+        $room->red_key = Str::random(32);
+        $room->blue_key = Str::random(32);
+        $room->admin_id = $user->id;
+        $room->resource_pack_id = $selectedResourcePack->id;
+        $room->is_bot = true;
+        $room->options = $layout['options'];
+        $room->save();
+
+        $room->users()->attach($user->id, [
+            'team' => TeamEnum::BLUE,
+            'is_ready' => false,
+        ]);
+
+        $roomMaps = [];
+        foreach ([TeamEnum::ADMIN, TeamEnum::RED, TeamEnum::BLUE] as $team) {
+            $roomMap = new RoomMap();
+            $roomMap->room_id = $room->id;
+            $roomMap->team = $team;
+            $roomMap->save();
+            $roomMaps[] = $roomMap;
+        }
+
+        $botRoomSetupService->seedUnits($roomMaps, $layout, $user->id);
+
+        return response()->json([
+            'uuid' => $room->uuid,
+            'blue_key' => $room->blue_key,
+            'is_bot' => true,
+            'resource_pack_id' => $room->resource_pack_id,
+        ], 201);
+    }
+
+    public function listBotRooms(): JsonResponse
+    {
+        /** @var User $user */
+        $user = auth()->user();
+        if (!$user->is_bot) {
+            return response()->json([
+                'message' => 'forbidden',
+            ], 403);
+        }
+
+        $rooms = Room::query()
+            ->where('is_bot', true)
+            ->where('stage', '!=', 'end')
+            ->orderByDesc('id')
+            ->get();
+
+        $payload = $rooms->map(function (Room $room) {
+            $room->makeVisible(['admin_key', 'red_key', 'blue_key']);
+
+            return [
+                'uuid' => $room->uuid,
+                'name' => $room->name,
+                'stage' => $room->stage,
+                'admin_key' => $room->admin_key,
+                'red_key' => $room->red_key,
+                'blue_key' => $room->blue_key,
+                'created_at' => $room->created_at,
+            ];
+        })->values();
+
+        return response()->json($payload);
+    }
+
     public function get(Request $request, string $roomUuid): JsonResponse
     {
         $data = $request->validate([
@@ -143,6 +236,7 @@ class RoomController extends Controller
             'weather'    => $room->weather,
             'ingame_time'=> $room->ingame_time?->format('Y-m-d H:i:s'),
             'admin_id'   => $room->admin_id,
+            'is_bot'     => (bool) $room->is_bot,
             'options'    => $roomOptionsService->sanitizeOptionsForTeam((array) $room->options, $team),
             'params'     => $roomOptionsService->getRoomParams($room),
             'resource_pack_id' => $room->resource_pack_id,

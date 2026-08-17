@@ -80,15 +80,23 @@ class UserController extends Controller
             $roomOptionsService = app(RoomOptionsService::class);
             $room->makeVisible(['admin_key', 'red_key', 'blue_key']);
             $team = $room->pivot->team;
-            $key = ($room->admin_id === $user->id || $team === TeamEnum::ADMIN || $room->stage === 'end')
-                ? $room->admin_key
-                : ($team === TeamEnum::RED ? $room->red_key : ($team === TeamEnum::BLUE ? $room->blue_key : null));
+            $isBotRoom = (bool) $room->is_bot;
+            if ($isBotRoom && $team === TeamEnum::BLUE) {
+                $key = $room->blue_key;
+            } elseif ($room->admin_id === $user->id || $team === TeamEnum::ADMIN || $room->stage === 'end') {
+                $key = $room->admin_key;
+            } else {
+                $key = $team === TeamEnum::RED
+                    ? $room->red_key
+                    : ($team === TeamEnum::BLUE ? $room->blue_key : null);
+            }
 
             return array_merge([
                 'uuid'        => $room->uuid,
                 'name'        => $room->name,
                 'team'        => $team->value,
                 'key'         => $key,
+                'is_bot'      => $isBotRoom,
                 'stage'       => $room->stage,
                 'ingame_time' => $room->ingame_time,
                 'options'     => $room->options,

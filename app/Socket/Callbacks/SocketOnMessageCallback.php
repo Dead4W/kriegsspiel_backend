@@ -1246,6 +1246,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                                 }
                                 $roomMapTeamUnit['directView'] = false;
                                 $roomMapTeamUnit['isDirectChain'] = false;
+                                $roomMapTeamUnit['hpLost5min'] = 0;
                             }
                             unset($roomMapTeamUnit);
 
@@ -1276,6 +1277,8 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                                 $roomMapTeamUnit['commands'] = [];
                                 $roomMapTeamUnit['directView'] = false;
                                 $roomMapTeamUnit['isDirectChain'] = false;
+                                $roomMapTeamUnit['hpLost5min'] = 0;
+                                unset($roomMapTeamUnit['hpHistory']);
 
                                 $hiddenUnitUpdates[] = [
                                     'type' => 'unit',
@@ -1287,6 +1290,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                                         'angle' => $roomMapTeamUnit['angle'] ?? null,
                                         'directView' => false,
                                         'isDirectChain' => false,
+                                        'hpLost5min' => 0,
                                         'commands' => [],
                                     ],
                                 ];

@@ -47,7 +47,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
  * @method static \Illuminate\Database\Eloquent\Builder|Room whereMapUrl($value)
  * @property-read \App\Models\ResourcePack|null $resourcePack
  * @property int|null $resource_pack_id
+ * @property bool $is_bot
  * @method static \Illuminate\Database\Eloquent\Builder|Room whereResourcePackId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder|Room whereIsBot($value)
  * @mixin \Eloquent
  */
 class Room extends Model
@@ -55,6 +57,7 @@ class Room extends Model
     protected $casts = [
         'options' => 'array',
         'ingame_time' => 'datetime',
+        'is_bot' => 'boolean',
     ];
 
     protected $hidden = [
