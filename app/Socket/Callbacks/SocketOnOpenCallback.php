@@ -10,6 +10,7 @@ use App\Models\Session;
 use App\Models\UserToken;
 use App\Services\RoomMapItemsService;
 use App\Services\RoomOptionsService;
+use App\Services\WorkerMatchPolicy;
 use App\Socket\Actions\GetOtherListenersAction;
 use App\Socket\Actions\SocketErrorAction;
 use Carbon\Carbon;
@@ -223,7 +224,7 @@ class SocketOnOpenCallback extends AbstractSocketCallback
 
         yield [
             'type' => 'room',
-            'data' => [
+            'data' => app(WorkerMatchPolicy::class)->applyToRoomPayload([
                 'uuid' => $room->uuid,
                 'stage' => $room->stage,
                 'options' => $sanitizedRoomOptions,
@@ -231,8 +232,10 @@ class SocketOnOpenCallback extends AbstractSocketCallback
                 'name' => $room->name,
                 'weather' => $room->weather,
                 'ingame_time' => $room->ingame_time->format('Y-m-d H:i:s'),
+                'created_at' => $room->created_at,
+                'is_bot' => (bool) $room->is_bot,
                 ...$endResults,
-            ],
+            ], $room),
         ];
 
         if ($room->stage === 'planning') {

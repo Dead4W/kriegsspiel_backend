@@ -13,6 +13,7 @@ class BotRoomSetupService
 
     public const ESSEX_MAP_URL = 'https://dead4w.github.io/kriegsspiel_frontend/public/assets/default_map.jpeg';
     public const ESSEX_HEIGHT_MAP_URL = 'https://dead4w.github.io/kriegsspiel_frontend/public/assets/default_height_map.png';
+    public const DEFAULT_PUBLIC_ASSET_ORIGIN = 'https://dead4w.github.io/kriegsspiel_frontend/public';
     public const ESSEX_METERS_PER_PIXEL = 5.38;
 
     public const ACTIVE_ZONE = [
@@ -58,9 +59,9 @@ class BotRoomSetupService
     /**
      * @return array<string, mixed>
      */
-    public function buildOptions(string $briefing, string $frontendOrigin): array
+    public function buildOptions(string $briefing): array
     {
-        return $this->buildLayout($briefing, $frontendOrigin)['options'];
+        return $this->buildLayout($briefing)['options'];
     }
 
     /**
@@ -70,7 +71,7 @@ class BotRoomSetupService
      *     spawns: array{red: array{from: array{x: float, y: float}, to: array{x: float, y: float}}, blue: array{from: array{x: float, y: float}, to: array{x: float, y: float}}}
      * }
      */
-    public function buildLayout(string $briefing, string $frontendOrigin): array
+    public function buildLayout(string $briefing): array
     {
         $limits = $this->allocator->allocate();
         $teamLimits = [
@@ -79,7 +80,7 @@ class BotRoomSetupService
         ];
         $blueSpawn = $this->pick(self::BLUE_SPAWNS);
         $redSpawn = $this->pick(self::RED_SPAWNS);
-        $origin = $this->normalizeOrigin($frontendOrigin);
+        $origin = $this->publicAssetOrigin();
 
         return [
             'limits' => $limits,
@@ -185,22 +186,41 @@ class BotRoomSetupService
         return $text !== '' ? $text : self::DEFAULT_BRIEFING;
     }
 
+    public function publicAssetOrigin(): string
+    {
+        return $this->normalizeOrigin($this->configuredPublicOrigin());
+    }
+
     public function normalizeOrigin(?string $origin): string
     {
         $value = trim((string) $origin);
-        if ($value === '') {
-            $value = (string) config('services.google.frontend_redirect', 'http://localhost:5173');
-        }
-
         $parts = parse_url($value);
         $scheme = $parts['scheme'] ?? null;
         $host = $parts['host'] ?? null;
         if (!in_array($scheme, ['http', 'https'], true) || !$host) {
-            return 'http://localhost:5173';
+            return self::DEFAULT_PUBLIC_ASSET_ORIGIN;
         }
 
         $port = isset($parts['port']) ? ':' . $parts['port'] : '';
-        return $scheme . '://' . $host . $port;
+        $path = isset($parts['path']) ? rtrim($parts['path'], '/') : '';
+        return $scheme . '://' . $host . $port . $path;
+    }
+
+    private function configuredPublicOrigin(): string
+    {
+        if (!function_exists('config')) {
+            return self::DEFAULT_PUBLIC_ASSET_ORIGIN;
+        }
+
+        try {
+            $value = config('assets.public_origin');
+        } catch (\Throwable) {
+            return self::DEFAULT_PUBLIC_ASSET_ORIGIN;
+        }
+
+        return is_string($value) && trim($value) !== ''
+            ? $value
+            : self::DEFAULT_PUBLIC_ASSET_ORIGIN;
     }
 
     /**

@@ -853,6 +853,9 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                         if ($room->stage !== $nextStage) {
                             if ($room->stage === 'planning' && $nextStage === 'war') {
                                 $room->stage = $nextStage;
+                                if ($room->is_bot && $room->war_started_at === null) {
+                                    $room->war_started_at = now();
+                                }
                                 $message['data'] = $nextStage;
                             } else if ($room->stage === 'war' && $nextStage === 'end') {
                                 $room->stage = $nextStage;

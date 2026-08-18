@@ -19,4 +19,33 @@ class WorkerServiceTest extends TestCase
         );
         $this->assertSame(20, WorkerService::HEARTBEAT_TTL_SECONDS);
     }
+
+    public function test_ready_flags_need_every_occupant_of_a_side(): void
+    {
+        $this->assertSame(
+            ['red_ready' => false, 'blue_ready' => false],
+            WorkerService::readyFlagsFromRows([])
+        );
+        $this->assertSame(
+            ['red_ready' => true, 'blue_ready' => false],
+            WorkerService::readyFlagsFromRows([
+                ['team' => 'red', 'is_ready' => true],
+            ])
+        );
+        $this->assertSame(
+            ['red_ready' => true, 'blue_ready' => true],
+            WorkerService::readyFlagsFromRows([
+                ['team' => 'red', 'is_ready' => true],
+                ['team' => 'blue', 'is_ready' => 1],
+            ])
+        );
+        $this->assertSame(
+            ['red_ready' => false, 'blue_ready' => true],
+            WorkerService::readyFlagsFromRows([
+                ['team' => 'red', 'is_ready' => true],
+                ['team' => 'red', 'is_ready' => false],
+                ['team' => 'blue', 'is_ready' => true],
+            ])
+        );
+    }
 }

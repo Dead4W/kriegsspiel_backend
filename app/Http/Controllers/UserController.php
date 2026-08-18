@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\TeamEnum;
 use App\Models\User;
 use App\Services\RoomOptionsService;
+use App\Services\WorkerMatchPolicy;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 
@@ -91,7 +92,7 @@ class UserController extends Controller
                     : ($team === TeamEnum::BLUE ? $room->blue_key : null);
             }
 
-            return array_merge([
+            return app(WorkerMatchPolicy::class)->applyToRoomPayload(array_merge([
                 'uuid'        => $room->uuid,
                 'name'        => $room->name,
                 'team'        => $team->value,
@@ -109,7 +110,7 @@ class UserController extends Controller
                 'weather'     => $room->weather ?? null,
                 'created_at'  => $room->created_at,
                 'updated_at'  => $room->updated_at,
-            ], $roomOptionsService->getEndResults($room));
+            ], $roomOptionsService->getEndResults($room)), $room);
         });
 
         return response()->json($rooms);

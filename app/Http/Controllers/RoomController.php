@@ -9,6 +9,7 @@ use App\Models\RoomMap;
 use App\Models\User;
 use App\Services\BotRoomSetupService;
 use App\Services\RoomOptionsService;
+use App\Services\WorkerMatchPolicy;
 use App\Services\WorkerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -96,20 +97,18 @@ class RoomController extends Controller
         $data = $request->validate([
             'name' => 'nullable|string|max:255',
             'briefing' => 'nullable|string|max:4000',
-            'frontend_origin' => 'nullable|string|max:255',
         ]);
 
         /** @var User $user */
         $user = auth()->user();
         $selectedResourcePack = (new ResourcePackController())->getDefaultPack();
         $briefing = $botRoomSetupService->normalizeBriefing($data['briefing'] ?? null);
-        $origin = $botRoomSetupService->normalizeOrigin($data['frontend_origin'] ?? null);
         $name = trim((string) ($data['name'] ?? ''));
         if ($name === '') {
             $name = BotRoomSetupService::DEFAULT_NAME;
         }
 
-        $layout = $botRoomSetupService->buildLayout($briefing, $origin);
+        $layout = $botRoomSetupService->buildLayout($briefing);
 
         $room = DB::transaction(function () use (
             $user,
@@ -165,12 +164,13 @@ class RoomController extends Controller
             ], 503);
         }
 
-        return response()->json([
+        return response()->json(app(WorkerMatchPolicy::class)->applyToRoomPayload([
             'uuid' => $room->uuid,
             'blue_key' => $room->blue_key,
             'is_bot' => true,
             'resource_pack_id' => $room->resource_pack_id,
-        ], 201);
+            'created_at' => $room->created_at,
+        ], $room), 201);
     }
 
     public function listBotRooms(): JsonResponse
@@ -189,10 +189,11 @@ class RoomController extends Controller
             ->orderByDesc('id')
             ->get();
 
-        $payload = $rooms->map(function (Room $room) {
+        $matchPolicy = app(WorkerMatchPolicy::class);
+        $payload = $rooms->map(function (Room $room) use ($matchPolicy) {
             $room->makeVisible(['admin_key', 'red_key', 'blue_key']);
 
-            return [
+            return $matchPolicy->applyToRoomPayload([
                 'uuid' => $room->uuid,
                 'name' => $room->name,
                 'stage' => $room->stage,
@@ -200,7 +201,7 @@ class RoomController extends Controller
                 'red_key' => $room->red_key,
                 'blue_key' => $room->blue_key,
                 'created_at' => $room->created_at,
-            ];
+            ], $room);
         })->values();
 
         return response()->json($payload);
@@ -256,7 +257,7 @@ class RoomController extends Controller
         /** @var RoomOptionsService $roomOptionsService */
         $roomOptionsService = app(RoomOptionsService::class);
 
-        $result = [
+        $result = app(WorkerMatchPolicy::class)->applyToRoomPayload([
             'uuid'       => $room->uuid,
             'team'       => $team,
             'stage'      => $room->stage,
@@ -272,7 +273,7 @@ class RoomController extends Controller
             'resource_pack_url' => $resourcePackUrl,
             'created_at' => $room->created_at,
             'updated_at' => $room->updated_at,
-        ];
+        ], $room);
         $result = array_merge($result, $roomOptionsService->getEndResults($room));
 
         if ($team === \App\Enums\TeamEnum::ADMIN) {

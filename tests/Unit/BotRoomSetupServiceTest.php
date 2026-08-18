@@ -17,8 +17,7 @@ class BotRoomSetupServiceTest extends TestCase
         );
 
         $options = $service->buildOptions(
-            "Welcome to the player and umpire bot test.\nYour objective is to destroy the enemy force.",
-            'https://play.example:5173/extra/path'
+            "Welcome to the player and umpire bot test.\nYour objective is to destroy the enemy force."
         );
 
         $this->assertTrue($options['generalVisionUpdate']);
@@ -31,8 +30,12 @@ class BotRoomSetupServiceTest extends TestCase
         $this->assertSame(BotRoomSetupService::ESSEX_HEIGHT_MAP_URL, $options['heightMapUrl']);
         $this->assertSame(5.38, $options['metersPerPixel']);
         $this->assertSame(
-            'https://play.example:5173/assets/default_map_objects.png',
+            BotRoomSetupService::DEFAULT_PUBLIC_ASSET_ORIGIN . '/assets/default_map_objects.png',
             $options['objectMapUrl']
+        );
+        $this->assertSame(
+            BotRoomSetupService::DEFAULT_PUBLIC_ASSET_ORIGIN . '/assets/default_map_objects_meta.json',
+            $options['objectMapMetaUrl']
         );
         $this->assertSame(
             [BotRoomSetupService::ACTIVE_ZONE],
@@ -51,7 +54,7 @@ class BotRoomSetupServiceTest extends TestCase
             $this->constant(0.25)
         );
         $briefing = 'Hold the ridge.';
-        $options = $service->buildOptions($briefing, 'http://localhost:5173');
+        $options = $service->buildOptions($briefing);
 
         $this->assertSame(
             $options[RoomOptionsService::KEY_TEAM_UNIT_LIMITS]['red'],
@@ -70,7 +73,7 @@ class BotRoomSetupServiceTest extends TestCase
             new BotRoomForceAllocator($this->constant(0.4)),
             $this->constant(0.0)
         );
-        $options = $service->buildOptions('x', 'http://localhost:5173');
+        $options = $service->buildOptions('x');
 
         $this->assertSame(
             [BotRoomSetupService::BLUE_SPAWNS[0]],
@@ -91,8 +94,18 @@ class BotRoomSetupServiceTest extends TestCase
     public function test_a_bad_origin_is_not_written_into_the_map_urls(): void
     {
         $service = new BotRoomSetupService();
-        $this->assertSame('http://localhost:5173', $service->normalizeOrigin('javascript:alert(1)'));
-        $this->assertSame('https://game.example', $service->normalizeOrigin('https://game.example/room/1'));
+        $this->assertSame(
+            BotRoomSetupService::DEFAULT_PUBLIC_ASSET_ORIGIN,
+            $service->normalizeOrigin('javascript:alert(1)')
+        );
+        $this->assertSame(
+            BotRoomSetupService::DEFAULT_PUBLIC_ASSET_ORIGIN,
+            $service->normalizeOrigin('')
+        );
+        $this->assertSame(
+            'https://game.example/kriegsspiel_frontend/public',
+            $service->normalizeOrigin('https://game.example/kriegsspiel_frontend/public/')
+        );
     }
 
     /**

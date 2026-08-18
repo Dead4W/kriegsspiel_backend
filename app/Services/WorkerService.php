@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\TeamEnum;
 use App\Models\Connection;
 use App\Models\Room;
+use App\Models\RoomUser;
 use App\Models\User;
 use App\Models\Worker;
 use Carbon\Carbon;
@@ -171,7 +172,17 @@ class WorkerService
 
         $room->makeVisible(['admin_key', 'red_key', 'blue_key']);
 
-        return [
+        $readyRows = RoomUser::query()
+            ->where('room_id', $room->id)
+            ->whereIn('team', [TeamEnum::RED, TeamEnum::BLUE])
+            ->get(['team', 'is_ready'])
+            ->map(fn (RoomUser $row) => [
+                'team' => $row->team instanceof TeamEnum ? $row->team->value : (string) $row->team,
+                'is_ready' => (bool) $row->is_ready,
+            ])
+            ->all();
+
+        return app(WorkerMatchPolicy::class)->applyToRoomPayload([
             'uuid' => $room->uuid,
             'name' => $room->name,
             'stage' => $room->stage,
@@ -180,7 +191,45 @@ class WorkerService
             'blue_key' => $room->blue_key,
             'created_at' => $room->created_at,
             'human_connected' => $this->isHumanConnected($room),
+            ...self::readyFlagsFromRows($readyRows),
+        ], $room);
+    }
+
+    /**
+     * A side is ready only when every occupant of that side has said so.
+     * A side with nobody seated is not ready.
+     *
+     * @param list<array{team?: string, is_ready?: mixed}> $rows
+     * @return array{red_ready: bool, blue_ready: bool}
+     */
+    public static function readyFlagsFromRows(array $rows): array
+    {
+        $ready = [
+            'red_ready' => true,
+            'blue_ready' => true,
         ];
+        $seen = [
+            TeamEnum::RED->value => false,
+            TeamEnum::BLUE->value => false,
+        ];
+
+        foreach ($rows as $row) {
+            $team = strtolower((string) ($row['team'] ?? ''));
+            if ($team !== TeamEnum::RED->value && $team !== TeamEnum::BLUE->value) {
+                continue;
+            }
+            $seen[$team] = true;
+            $ready[$team . '_ready'] = $ready[$team . '_ready'] && (bool) ($row['is_ready'] ?? false);
+        }
+
+        if (!$seen[TeamEnum::RED->value]) {
+            $ready['red_ready'] = false;
+        }
+        if (!$seen[TeamEnum::BLUE->value]) {
+            $ready['blue_ready'] = false;
+        }
+
+        return $ready;
     }
 
     private function claimOrphanedRoom(?Carbon $now = null): ?Room

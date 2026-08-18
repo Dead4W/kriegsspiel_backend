@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 /**
  * @property int $id
  * @property string $stage
+ * @property \Illuminate\Support\Carbon|null $war_started_at
  * @property string $uuid
  * @property string $password
  * @property string $admin_key
@@ -58,6 +59,7 @@ class Room extends Model
     protected $casts = [
         'options' => 'array',
         'ingame_time' => 'datetime',
+        'war_started_at' => 'datetime',
         'is_bot' => 'boolean',
     ];
 
