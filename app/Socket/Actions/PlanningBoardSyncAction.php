@@ -50,9 +50,26 @@ class PlanningBoardSyncAction
             return;
         }
 
+        $existingUmpire = RoomMapItem::query()
+            ->where('room_map_id', $umpireRoomMap->id)
+            ->where('type', RoomMapItemsService::TYPE_UNIT)
+            ->where('item_id', (string) ($unit['id'] ?? ''))
+            ->first();
+
+        $authorId = self::resolveUnitAuthorId(
+            $room,
+            $unit,
+            is_array($existingUmpire?->data) ? $existingUmpire->data : null,
+            (int) ($sourceRoomMap->user_id ?? 0),
+        );
+
         /** @var RoomMapItemsService $roomMapItemsService */
         $roomMapItemsService = app(RoomMapItemsService::class);
-        $copyUnit = $roomMapItemsService->buildUnitCopy($unit, $team, $sourceRoomMap->user_id);
+        $copyUnit = $roomMapItemsService->buildUnitCopy(
+            $unit,
+            $team,
+            $authorId > 0 ? $authorId : $sourceRoomMap->user_id,
+        );
         if ($copyUnit === null) {
             return;
         }
@@ -155,7 +172,19 @@ class PlanningBoardSyncAction
             foreach (RoomMapItemsService::UNIT_COPY_KEYS as $key) {
                 $targetUnit[$key] = $unit[$key] ?? null;
             }
-            $targetUnit['roomMapUserId'] = $unit['roomMapUserId'] ?? $targetRoomMap->user_id;
+            $authorId = self::resolveUnitAuthorId(
+                $room,
+                $unit,
+                is_array($existingUnit?->data) ? $existingUnit->data : null,
+                RoomOptionsService::isSharedPlanningRoomEnabled((array) $room->options, $room->stage)
+                    ? 0
+                    : (int) ($targetRoomMap->user_id ?? 0),
+            );
+            if ($authorId > 0) {
+                $targetUnit['roomMapUserId'] = $authorId;
+            } elseif (!($unit['roomMapUserId'] ?? null)) {
+                unset($targetUnit['roomMapUserId']);
+            }
 
             RoomMapItem::query()->updateOrCreate(
                 [
@@ -283,6 +312,114 @@ class PlanningBoardSyncAction
     }
 
     /**
+     * The first player who created a unit keeps it. Later edits and copies
+     * must not stamp the editor's board in place of the author.
+     *
+     * @param array<string, mixed> $unit
+     * @param array<string, mixed>|null $existingUnit
+     */
+    public static function pickUnitAuthorId(
+        array $unit,
+        ?array $existingUnit = null,
+        ?int $fallbackUserId = null,
+        ?int $storedAuthorId = null,
+    ): int {
+        foreach ([
+            $existingUnit['roomMapUserId'] ?? null,
+            $storedAuthorId,
+            $unit['roomMapUserId'] ?? null,
+            $fallbackUserId,
+        ] as $candidate) {
+            $authorId = (int) $candidate;
+            if ($authorId > 0) {
+                return $authorId;
+            }
+        }
+
+        return 0;
+    }
+
+    public static function findStoredUnitAuthor(Room $room, string $unitId): int
+    {
+        if ($unitId === '') {
+            return 0;
+        }
+
+        $roomMapIds = RoomMap::query()
+            ->where('room_id', $room->id)
+            ->pluck('id');
+        if ($roomMapIds->isEmpty()) {
+            return 0;
+        }
+
+        $items = RoomMapItem::query()
+            ->whereIn('room_map_id', $roomMapIds)
+            ->where('type', RoomMapItemsService::TYPE_UNIT)
+            ->where('item_id', $unitId)
+            ->orderBy('id')
+            ->get(['data']);
+
+        foreach ($items as $item) {
+            $authorId = (int) ((is_array($item->data) ? $item->data['roomMapUserId'] : 0) ?? 0);
+            if ($authorId > 0) {
+                return $authorId;
+            }
+        }
+
+        return 0;
+    }
+
+    /**
+     * @param array<string, mixed> $unit
+     * @param array<string, mixed>|null $existingUnit
+     */
+    public static function resolveUnitAuthorId(
+        Room $room,
+        array $unit,
+        ?array $existingUnit,
+        ?int $fallbackUserId = null,
+    ): int {
+        $known = self::pickUnitAuthorId($unit, $existingUnit);
+        if ($known > 0) {
+            return $known;
+        }
+
+        $stored = self::findStoredUnitAuthor($room, (string) ($unit['id'] ?? ''));
+        if ($stored > 0) {
+            return $stored;
+        }
+
+        return (int) ($fallbackUserId ?? 0);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    public static function stampUnitAuthor(array $data, int $authorId): array
+    {
+        if ($authorId > 0) {
+            $data['roomMapUserId'] = $authorId;
+        }
+        return $data;
+    }
+
+    /**
+     * @param array<string, mixed> $currentData
+     * @param array<string, mixed> $incomingData
+     * @return array<string, mixed>
+     */
+    public static function mergeSharedPlanningUnitData(array $currentData, array $incomingData): array
+    {
+        $authorId = self::pickUnitAuthorId($incomingData, $currentData);
+        $merged = $incomingData;
+        if ($authorId > 0) {
+            $merged['roomMapUserId'] = $authorId;
+        }
+        return $merged;
+    }
+
+    /**
      * @return Collection<int, RoomMap>
      */
     public static function playerTeamMaps(Room $room, TeamEnum $team): Collection
@@ -314,6 +451,19 @@ class PlanningBoardSyncAction
                 continue;
             }
 
+            $targetData = $data;
+            if ($type === RoomMapItemsService::TYPE_UNIT) {
+                $existingUnit = RoomMapItem::query()
+                    ->where('room_map_id', $targetRoomMap->id)
+                    ->where('type', RoomMapItemsService::TYPE_UNIT)
+                    ->where('item_id', $itemId)
+                    ->first();
+                $targetData = self::mergeSharedPlanningUnitData(
+                    is_array($existingUnit?->data) ? $existingUnit->data : [],
+                    $data,
+                );
+            }
+
             RoomMapItem::query()->updateOrCreate(
                 [
                     'room_map_id' => $targetRoomMap->id,
@@ -321,7 +471,7 @@ class PlanningBoardSyncAction
                     'item_id' => $itemId,
                 ],
                 [
-                    'data' => $data,
+                    'data' => $targetData,
                     'shared' => $shared,
                 ]
             );
@@ -450,13 +600,38 @@ class PlanningBoardSyncAction
 
             $mapIds = $teamMaps->pluck('id');
             $itemsByKey = [];
+            $authorsByKey = [];
             $teamItems = RoomMapItem::query()
                 ->whereIn('room_map_id', $mapIds)
-                ->orderBy('updated_at')
                 ->orderBy('id')
                 ->get();
             foreach ($teamItems as $item) {
-                $itemsByKey[$item->type . ':' . $item->item_id] = $item;
+                $key = $item->type . ':' . $item->item_id;
+                if ($item->type === RoomMapItemsService::TYPE_UNIT && !isset($authorsByKey[$key])) {
+                    $authorId = (int) ((is_array($item->data) ? $item->data['roomMapUserId'] : 0) ?? 0);
+                    if ($authorId > 0) {
+                        $authorsByKey[$key] = $authorId;
+                    }
+                }
+                $current = $itemsByKey[$key] ?? null;
+                if (
+                    $current === null
+                    || $item->updated_at > $current->updated_at
+                    || (
+                        $item->updated_at == $current->updated_at
+                        && $item->id > $current->id
+                    )
+                ) {
+                    $itemsByKey[$key] = $item;
+                }
+            }
+            foreach ($itemsByKey as $key => $item) {
+                if ($item->type !== RoomMapItemsService::TYPE_UNIT || !isset($authorsByKey[$key])) {
+                    continue;
+                }
+                $data = is_array($item->data) ? $item->data : [];
+                $data['roomMapUserId'] = $authorsByKey[$key];
+                $item->data = $data;
             }
 
             foreach ($teamMaps as $teamMap) {

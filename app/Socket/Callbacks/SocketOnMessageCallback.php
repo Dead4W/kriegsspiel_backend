@@ -228,6 +228,16 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                         }
                     }
 
+                    $authorId = PlanningBoardSyncAction::resolveUnitAuthorId(
+                        $room,
+                        $itemData,
+                        is_array($existingUnit?->data) ? $existingUnit->data : null,
+                        in_array($currentConnection->team, [TeamEnum::RED, TeamEnum::BLUE], true)
+                            ? (int) ($currentConnection->room_map_user_id ?? 0)
+                            : 0,
+                    );
+                    $itemData = PlanningBoardSyncAction::stampUnitAuthor($itemData, $authorId);
+
                     RoomMapItem::query()->updateOrCreate(
                         [
                             'room_map_id' => $roomMap->id,

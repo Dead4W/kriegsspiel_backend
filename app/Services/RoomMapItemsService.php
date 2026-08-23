@@ -22,6 +22,7 @@ class RoomMapItemsService
         'hp',
         'ammo',
         'messagesLinked',
+        'roomMapUserId',
     ];
 
     public function getTypeData(RoomMap $roomMap, string $type, array $fallback = []): array
