@@ -350,6 +350,16 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                     $roomChat->quoted_message_uuid = $message['data']['quotedMessageId'] ?? null;
                     $roomChat->messenger_id = $message['data']['messengerId'] ?? null;
                     $roomChat->delivery_status = $message['data']['deliveryStatus'] ?? null;
+                    if (
+                        $room->stage === 'planning'
+                        && (
+                            ($message['data']['deliveryStatus'] ?? null) === 'delivered'
+                            || !empty($message['data']['delivered'])
+                        )
+                    ) {
+                        $roomChat->delivered = true;
+                        $roomChat->delivered_at = $roomChat->delivered_at ?? $room->ingame_time;
+                    }
                     $rawOrders = is_array($message['data']['orders'] ?? null)
                         ? $message['data']['orders']
                         : null;
@@ -377,7 +387,8 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                     $message['data']['author_avatar'] = $currentConnection->user?->avatar;
                     $message['data']['time'] = $room->ingame_time->format('Y-m-d H:i:s');
                     $message['data']['created_at'] = $roomChat->created_at?->format('Y-m-d H:i:s');
-                    $message['data']['delivered_at'] = null;
+                    $message['data']['delivered'] = (bool) $roomChat->delivered;
+                    $message['data']['delivered_at'] = $roomChat->delivered_at?->format('Y-m-d H:i:s');
                     $message['data']['quotedMessageId'] = $roomChat->quoted_message_uuid;
                     $message['data']['messengerId'] = $roomChat->messenger_id;
                     $message['data']['deliveryStatus'] = $roomChat->delivery_status;
@@ -1384,7 +1395,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                         $message['data']['is_new'] = false;
 //                        $roomMapLogs[$logId] = $message['data'];
                     } else {
-                        $this->error("Invalid message type '{$message['type']}' for team '{$currentConnection->team}'");
+                        $this->error("Invalid message type '{$message['type']}' for team '{$this->teamLabel($currentConnection->team)}'");
                         continue;
                     }
                 } else if ($message['type'] === 'direct_view_send_order') {
@@ -1539,8 +1550,10 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                 } else if (in_array($message['type'], ['chat_read'])) {
                     // Ignore messages (No relay)
                     continue;
+                } else if (in_array($message['type'], ['messenger_delivery', 'messenger_delivery_update'], true)) {
+                    continue;
                 } else {
-                    $this->error("Invalid message type '{$message['type']}' for team '{$currentConnection->team}'");
+                    $this->error("Invalid message type '{$message['type']}' for team '{$this->teamLabel($currentConnection->team)}'");
                     continue;
                 }
 
@@ -1689,6 +1702,17 @@ class SocketOnMessageCallback extends AbstractSocketCallback
      * @param array<int, mixed> $unitIds
      * @return array<int, string>
      */
+    private function teamLabel(TeamEnum|string|null $team): string
+    {
+        if ($team instanceof TeamEnum) {
+            return $team->value;
+        }
+        if (is_string($team) && $team !== '') {
+            return $team;
+        }
+        return '';
+    }
+
     private function keepOwnedUnitIds(RoomMap $roomMap, TeamEnum|string|null $team, array $unitIds): array
     {
         $ids = array_values(array_filter(array_map(
