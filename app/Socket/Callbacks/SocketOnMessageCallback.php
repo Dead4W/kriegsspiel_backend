@@ -49,7 +49,17 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                 throw $t;
             }
         } catch (\Throwable $t) {
-            throw $t;
+            $this->error($t->getMessage());
+            report($t);
+            try {
+                SocketErrorAction::notify(
+                    $server,
+                    $frame->fd,
+                    $t->getMessage() !== '' ? $t->getMessage() : $t::class,
+                );
+            } catch (\Throwable $notifyError) {
+                $this->error('Failed to send socket error: ' . $notifyError->getMessage());
+            }
         } finally {
             $duration = microtime(true) - $start;
             $metrics->addMessageDuration($duration);

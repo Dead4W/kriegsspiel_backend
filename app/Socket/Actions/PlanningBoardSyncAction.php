@@ -110,7 +110,7 @@ class PlanningBoardSyncAction
         }
 
         $removableIds = self::loadUnits($umpireRoomMap->id, $unitIds)
-            ->filter(function (RoomMapItem $item) use ($team, $sourceRoomMap): bool {
+            ->filter(function (RoomMapItem $item) use ($team, $sourceRoomMap, $room): bool {
                 $unit = $item->data;
                 if (!self::isSyncableUnit($unit)) {
                     return false;
