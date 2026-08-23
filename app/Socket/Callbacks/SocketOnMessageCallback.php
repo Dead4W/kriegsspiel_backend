@@ -13,6 +13,7 @@ use App\Services\MetricsService;
 use App\Services\RoomOptionsService;
 use App\Services\RoomUnitLimitsService;
 use App\Socket\Actions\GetOtherListenersAction;
+use App\Socket\Actions\PlanningBoardSyncAction;
 use App\Socket\Actions\SocketErrorAction;
 use Carbon\Carbon;
 use OpenSwoole\WebSocket\Frame;
@@ -237,6 +238,16 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                             'data' => $itemData,
                         ]
                     );
+                    if (in_array($currentConnection->team, [TeamEnum::RED, TeamEnum::BLUE], true)) {
+                        PlanningBoardSyncAction::mirrorItemToTeamMaps(
+                            $room,
+                            $currentConnection->team,
+                            RoomMapItemsService::TYPE_UNIT,
+                            (string) $itemData['id'],
+                            $itemData,
+                            (int) $roomMap->id,
+                        );
+                    }
                     if ($isNewUnit) {
                         $unitLimitsUsageChanged = true;
                     }
@@ -273,6 +284,14 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                             ->where('type', RoomMapItemsService::TYPE_UNIT)
                             ->whereIn('item_id', $removals)
                             ->delete();
+                        if (in_array($currentConnection->team, [TeamEnum::RED, TeamEnum::BLUE], true)) {
+                            PlanningBoardSyncAction::removeItemsFromTeamMaps(
+                                $room,
+                                $currentConnection->team,
+                                RoomMapItemsService::TYPE_UNIT,
+                                $removals,
+                            );
+                        }
                         $unitLimitsUsageChanged = true;
                         if ($planningUmpireRoomMap) {
                             \App\Socket\Actions\PlanningBoardSyncAction::removeUnitsFromUmpire(
@@ -311,6 +330,19 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                             'shared' => $isSharedForPlayers,
                         ]
                     );
+                    if (
+                        !$isSharedForPlayers
+                        && in_array($currentConnection->team, [TeamEnum::RED, TeamEnum::BLUE], true)
+                    ) {
+                        PlanningBoardSyncAction::mirrorItemToTeamMaps(
+                            $room,
+                            $currentConnection->team,
+                            RoomMapItemsService::TYPE_PAINT,
+                            (string) ($paintData['id'] ?? ''),
+                            $paintData,
+                            (int) $roomMap->id,
+                        );
+                    }
 
                     if ($isSharedForPlayers) {
                         unset($message['data']['sharedForPlayers']);
@@ -335,6 +367,14 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                         ->where('type', RoomMapItemsService::TYPE_PAINT)
                         ->where('item_id', $id)
                         ->delete();
+                    if (in_array($currentConnection->team, [TeamEnum::RED, TeamEnum::BLUE], true)) {
+                        PlanningBoardSyncAction::removeItemsFromTeamMaps(
+                            $room,
+                            $currentConnection->team,
+                            RoomMapItemsService::TYPE_PAINT,
+                            [(string) $id],
+                        );
+                    }
                 } elseif ($message['type'] === 'chat') {
                     $chatAuthorId = $currentConnection->user_id ?: null;
                     $roomChat = new \App\Models\RoomChat();
@@ -382,6 +422,13 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                     $roomChat->room_id = $currentConnection->room_id;
                     $roomChat->save();
                     $roomChat->roomMaps()->syncWithoutDetaching([$roomMap->id]);
+                    if (in_array($currentConnection->team, [TeamEnum::RED, TeamEnum::BLUE], true)) {
+                        PlanningBoardSyncAction::attachChatToTeamMaps(
+                            $roomChat,
+                            $room,
+                            $currentConnection->team,
+                        );
+                    }
                     $message['data']['author_id'] = $chatAuthorId;
                     $message['data']['author_team'] = $currentConnection->team;
                     $message['data']['author_avatar'] = $currentConnection->user?->avatar;
@@ -471,11 +518,13 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                         }
                         $goodMessages[] = $message;
                     } else {
-                        if (($room->options['isPlayerRoomMap'] ?? false) && $currentConnection->room_map_user_id) {
-                            $messagesByTeamUser[$currentConnection->team->value][$currentConnection->room_map_user_id][] = $message;
-                        } else {
-                            $messagesByTeam[$currentConnection->team->value][] = $message;
-                        }
+                        $this->pushToPlayerAudience(
+                            $room,
+                            $currentConnection,
+                            $message,
+                            $messagesByTeam,
+                            $messagesByTeamUser,
+                        );
                         $shouldSyncToUmpire = in_array($room->stage, ['planning', 'war'], true)
                             && in_array($currentConnection->team, [TeamEnum::BLUE, TeamEnum::RED], true);
                         if ($shouldSyncToUmpire) {
@@ -863,6 +912,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
 
                         if ($room->stage !== $nextStage) {
                             if ($room->stage === 'planning' && $nextStage === 'war') {
+                                PlanningBoardSyncAction::freezeTeamBoards($room);
                                 $room->stage = $nextStage;
                                 if ($room->is_bot && $room->war_started_at === null) {
                                     $room->war_started_at = now();
@@ -1540,11 +1590,13 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                         ],
                     ];
                     $messagesByTeam[TeamEnum::ADMIN->value][] = $directViewOrderPacket;
-                    if (($room->options['isPlayerRoomMap'] ?? false) && $currentConnection->room_map_user_id) {
-                        $messagesByTeamUser[$currentConnection->team->value][$currentConnection->room_map_user_id][] = $directViewOrderPacket;
-                    } else {
-                        $messagesByTeam[$currentConnection->team->value][] = $directViewOrderPacket;
-                    }
+                    $this->pushToPlayerAudience(
+                        $room,
+                        $currentConnection,
+                        $directViewOrderPacket,
+                        $messagesByTeam,
+                        $messagesByTeamUser,
+                    );
 
                     continue;
                 } else if (in_array($message['type'], ['chat_read'])) {
@@ -1584,7 +1636,11 @@ class SocketOnMessageCallback extends AbstractSocketCallback
             'messages' => array_merge($goodMessages, $selfMessages),
         ];
         if ($data['messages']) {
-            if (($room->options['isPlayerRoomMap'] ?? false) && in_array($currentConnection->team, [TeamEnum::BLUE, TeamEnum::RED])) {
+            if (
+                ($room->options['isPlayerRoomMap'] ?? false)
+                && in_array($currentConnection->team, [TeamEnum::BLUE, TeamEnum::RED])
+                && !RoomOptionsService::isSharedPlanningRoomEnabled((array) $room->options, $room->stage)
+            ) {
                 $connectionIds = Connection::query()
                     ->where('id', '!=', $currentConnection->id)
                     ->where('room_id', $currentConnection->room_id)
@@ -1689,6 +1745,32 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                 ]));
             }
         }
+    }
+
+    /**
+     * Personal maps stay private except during shared planning, when the whole
+     * team hears the same packets.
+     *
+     * @param array<string, mixed> $messagesByTeam
+     * @param array<string, array<int, mixed>> $messagesByTeamUser
+     */
+    private function pushToPlayerAudience(
+        \App\Models\Room $room,
+        Connection $currentConnection,
+        array $message,
+        array &$messagesByTeam,
+        array &$messagesByTeamUser,
+    ): void {
+        if (
+            !RoomOptionsService::isSharedPlanningRoomEnabled((array) $room->options, $room->stage)
+            && ($room->options['isPlayerRoomMap'] ?? false)
+            && $currentConnection->room_map_user_id
+        ) {
+            $messagesByTeamUser[$currentConnection->team->value][$currentConnection->room_map_user_id][] = $message;
+            return;
+        }
+
+        $messagesByTeam[$currentConnection->team->value][] = $message;
     }
 
     /**

@@ -24,10 +24,29 @@ class RoomOptionsService
     private const RETASKABLE_KEYS = [self::KEY_MISSION];
     public const KEY_RED_TEAM_NAME = 'redTeamName';
     public const KEY_BLUE_TEAM_NAME = 'blueTeamName';
+    public const KEY_IS_PLAYER_ROOM_MAP = 'isPlayerRoomMap';
+    public const KEY_SHARED_PLANNING_ROOM = 'sharedPlanningRoom';
     public const KEY_BLUE_WIN = 'blueWin';
     public const KEY_RED_WIN = 'redWin';
     public const KEY_BLUE_RESULT = 'blueResult';
     public const KEY_RED_RESULT = 'redResult';
+
+    /**
+     * Personal boards share one team picture while the room is still planning.
+     *
+     * @param array<string, mixed> $options
+     */
+    public static function isSharedPlanningRoomEnabled(array $options, ?string $stage): bool
+    {
+        return (bool) ($options[self::KEY_IS_PLAYER_ROOM_MAP] ?? false)
+            && (bool) ($options[self::KEY_SHARED_PLANNING_ROOM] ?? false)
+            && $stage === 'planning';
+    }
+
+    public function isSharedPlanningRoom(Room $room): bool
+    {
+        return self::isSharedPlanningRoomEnabled((array) $room->options, $room->stage);
+    }
 
     /**
      * Hide enemy-team tactical options for player responses.

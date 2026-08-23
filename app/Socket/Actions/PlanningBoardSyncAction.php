@@ -5,9 +5,11 @@ namespace App\Socket\Actions;
 use App\Enums\TeamEnum;
 use App\Models\Connection;
 use App\Models\Room;
+use App\Models\RoomChat;
 use App\Models\RoomMap;
 use App\Models\RoomMapItem;
 use App\Services\RoomMapItemsService;
+use App\Services\RoomOptionsService;
 use Illuminate\Support\Collection;
 
 /**
@@ -100,6 +102,9 @@ class PlanningBoardSyncAction
                     return false;
                 }
                 if ($sourceRoomMap->user_id === null) {
+                    return true;
+                }
+                if (RoomOptionsService::isSharedPlanningRoomEnabled((array) $room->options, $room->stage)) {
                     return true;
                 }
 
@@ -221,7 +226,10 @@ class PlanningBoardSyncAction
             ->where('room_id', $room->id)
             ->where('team', $team);
 
-        if ($room->options['isPlayerRoomMap'] ?? false) {
+        if (
+            ($room->options['isPlayerRoomMap'] ?? false)
+            && !RoomOptionsService::isSharedPlanningRoomEnabled((array) $room->options, $room->stage)
+        ) {
             $roomMapUserId = (int) ($unit['roomMapUserId'] ?? 0);
             if ($roomMapUserId <= 0) {
                 return collect();
@@ -272,5 +280,210 @@ class PlanningBoardSyncAction
             ->where('type', RoomMapItemsService::TYPE_UNIT)
             ->whereIn('item_id', $unitIds)
             ->delete();
+    }
+
+    /**
+     * @return Collection<int, RoomMap>
+     */
+    public static function playerTeamMaps(Room $room, TeamEnum $team): Collection
+    {
+        return RoomMap::query()
+            ->where('room_id', $room->id)
+            ->where('team', $team)
+            ->get();
+    }
+
+    public static function mirrorItemToTeamMaps(
+        Room $room,
+        TeamEnum $team,
+        string $type,
+        string $itemId,
+        array $data,
+        int $exceptRoomMapId,
+        bool $shared = false,
+    ): void {
+        if (!RoomOptionsService::isSharedPlanningRoomEnabled((array) $room->options, $room->stage)) {
+            return;
+        }
+        if ($itemId === '') {
+            return;
+        }
+
+        foreach (self::playerTeamMaps($room, $team) as $targetRoomMap) {
+            if ((int) $targetRoomMap->id === $exceptRoomMapId) {
+                continue;
+            }
+
+            RoomMapItem::query()->updateOrCreate(
+                [
+                    'room_map_id' => $targetRoomMap->id,
+                    'type' => $type,
+                    'item_id' => $itemId,
+                ],
+                [
+                    'data' => $data,
+                    'shared' => $shared,
+                ]
+            );
+        }
+    }
+
+    /**
+     * @param list<string> $itemIds
+     */
+    public static function removeItemsFromTeamMaps(
+        Room $room,
+        TeamEnum $team,
+        string $type,
+        array $itemIds,
+    ): void {
+        if (!RoomOptionsService::isSharedPlanningRoomEnabled((array) $room->options, $room->stage)) {
+            return;
+        }
+
+        $itemIds = self::normalizeUnitIds($itemIds);
+        if (!$itemIds) {
+            return;
+        }
+
+        $roomMapIds = self::playerTeamMaps($room, $team)->pluck('id');
+        if ($roomMapIds->isEmpty()) {
+            return;
+        }
+
+        RoomMapItem::query()
+            ->whereIn('room_map_id', $roomMapIds)
+            ->where('type', $type)
+            ->whereIn('item_id', $itemIds)
+            ->delete();
+    }
+
+    public static function attachChatToTeamMaps(RoomChat $roomChat, Room $room, TeamEnum $team): void
+    {
+        if (!RoomOptionsService::isSharedPlanningRoomEnabled((array) $room->options, $room->stage)) {
+            return;
+        }
+
+        $roomMapIds = self::playerTeamMaps($room, $team)->pluck('id')->all();
+        if ($roomMapIds) {
+            $roomChat->roomMaps()->syncWithoutDetaching($roomMapIds);
+        }
+    }
+
+    public static function seedNewPlayerMap(Room $room, RoomMap $roomMap): void
+    {
+        if (!RoomOptionsService::isSharedPlanningRoomEnabled((array) $room->options, $room->stage)) {
+            return;
+        }
+        if (!in_array($roomMap->team, [TeamEnum::BLUE, TeamEnum::RED], true)) {
+            return;
+        }
+
+        $siblingIds = RoomMap::query()
+            ->where('room_id', $room->id)
+            ->where('team', $roomMap->team)
+            ->where('id', '!=', $roomMap->id)
+            ->pluck('id');
+        if ($siblingIds->isEmpty()) {
+            return;
+        }
+
+        $seen = [];
+        $siblingItems = RoomMapItem::query()
+            ->whereIn('room_map_id', $siblingIds)
+            ->orderBy('id')
+            ->get();
+        foreach ($siblingItems as $item) {
+            $key = $item->type . ':' . $item->item_id;
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+
+            RoomMapItem::query()->firstOrCreate(
+                [
+                    'room_map_id' => $roomMap->id,
+                    'type' => $item->type,
+                    'item_id' => $item->item_id,
+                ],
+                [
+                    'data' => $item->data,
+                    'shared' => (bool) $item->shared,
+                ]
+            );
+        }
+
+        $chatIds = RoomChat::query()
+            ->where('room_id', $room->id)
+            ->where('team', $roomMap->team)
+            ->whereHas('roomMaps', function ($query) use ($siblingIds) {
+                $query->whereIn('room_maps.id', $siblingIds);
+            })
+            ->pluck('id');
+        if ($chatIds->isNotEmpty()) {
+            $roomMap->chats()->syncWithoutDetaching($chatIds->all());
+        }
+    }
+
+    /**
+     * Copy the shared planning picture onto every personal board before war
+     * isolates those boards again.
+     */
+    public static function freezeTeamBoards(Room $room): void
+    {
+        if (!($room->options['isPlayerRoomMap'] ?? false)) {
+            return;
+        }
+        if (!($room->options[RoomOptionsService::KEY_SHARED_PLANNING_ROOM] ?? false)) {
+            return;
+        }
+
+        foreach ([TeamEnum::RED, TeamEnum::BLUE] as $team) {
+            $teamMaps = RoomMap::query()
+                ->where('room_id', $room->id)
+                ->where('team', $team)
+                ->whereNotNull('user_id')
+                ->get();
+            if ($teamMaps->count() < 2) {
+                continue;
+            }
+
+            $mapIds = $teamMaps->pluck('id');
+            $itemsByKey = [];
+            $teamItems = RoomMapItem::query()
+                ->whereIn('room_map_id', $mapIds)
+                ->orderBy('updated_at')
+                ->orderBy('id')
+                ->get();
+            foreach ($teamItems as $item) {
+                $itemsByKey[$item->type . ':' . $item->item_id] = $item;
+            }
+
+            foreach ($teamMaps as $teamMap) {
+                foreach ($itemsByKey as $item) {
+                    RoomMapItem::query()->updateOrCreate(
+                        [
+                            'room_map_id' => $teamMap->id,
+                            'type' => $item->type,
+                            'item_id' => $item->item_id,
+                        ],
+                        [
+                            'data' => $item->data,
+                            'shared' => (bool) $item->shared,
+                        ]
+                    );
+                }
+            }
+
+            $chatIds = RoomChat::query()
+                ->where('room_id', $room->id)
+                ->where('team', $team)
+                ->pluck('id');
+            if ($chatIds->isNotEmpty()) {
+                foreach ($teamMaps as $teamMap) {
+                    $teamMap->chats()->syncWithoutDetaching($chatIds->all());
+                }
+            }
+        }
     }
 }

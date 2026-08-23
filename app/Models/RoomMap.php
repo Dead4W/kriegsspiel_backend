@@ -78,10 +78,16 @@ class RoomMap extends Model
             return null;
         }
 
-        return RoomMap::query()->firstOrCreate([
+        $roomMap = RoomMap::query()->firstOrCreate([
             'room_id' => $connection->room_id,
             'team' => $roomMapTeam,
             'user_id' => $isPlayerRoomMap ? $connection->room_map_user_id : null,
         ]);
+
+        if ($roomMap->wasRecentlyCreated) {
+            \App\Socket\Actions\PlanningBoardSyncAction::seedNewPlayerMap($room, $roomMap);
+        }
+
+        return $roomMap;
     }
 }

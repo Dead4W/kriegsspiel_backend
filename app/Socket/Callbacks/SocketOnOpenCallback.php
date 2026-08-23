@@ -214,6 +214,10 @@ class SocketOnOpenCallback extends AbstractSocketCallback
             ->where('id', $roomId)
             ->firstOrFail();
         $isPlayerRoomMap = (bool) ($room->options['isPlayerRoomMap'] ?? false);
+        $isSharedPlanningRoom = RoomOptionsService::isSharedPlanningRoomEnabled(
+            (array) $room->options,
+            $room->stage
+        );
         /** @var RoomOptionsService $roomOptionsService */
         $roomOptionsService = app(RoomOptionsService::class);
         $sanitizedRoomOptions = $roomOptionsService->sanitizeOptionsForTeam(
@@ -331,9 +335,25 @@ class SocketOnOpenCallback extends AbstractSocketCallback
             }
         }
 
+        $sharedPlanningMapIds = [];
+        if (
+            $isSharedPlanningRoom
+            && in_array($currentConnection->team, [TeamEnum::RED, TeamEnum::BLUE], true)
+        ) {
+            $sharedPlanningMapIds = \App\Models\RoomMap::query()
+                ->where('room_id', $roomId)
+                ->where('team', $currentConnection->team)
+                ->pluck('id')
+                ->all();
+        }
+
         $roomMapItems = RoomMapItem::query()
-            ->where(function (Builder $query) use ($roomMap, $adminRoomMap) {
-                $query->where('room_map_id', $roomMap->id);
+            ->where(function (Builder $query) use ($roomMap, $adminRoomMap, $sharedPlanningMapIds) {
+                if ($sharedPlanningMapIds) {
+                    $query->whereIn('room_map_id', $sharedPlanningMapIds);
+                } else {
+                    $query->where('room_map_id', $roomMap->id);
+                }
                 if ($adminRoomMap->id !== $roomMap->id) {
                     $query->orWhere(function (Builder $query) use ($adminRoomMap) {
                         $query
@@ -344,7 +364,13 @@ class SocketOnOpenCallback extends AbstractSocketCallback
             })
             ->orderBy('id')
             ->lazyById(100);
+        $seenRoomMapItems = [];
         foreach ($roomMapItems as $roomMapItem) {
+            $itemKey = $roomMapItem['type'] . ':' . $roomMapItem['item_id'];
+            if (isset($seenRoomMapItems[$itemKey])) {
+                continue;
+            }
+            $seenRoomMapItems[$itemKey] = true;
             $messageType = match($roomMapItem['type']) {
                 RoomMapItemsService::TYPE_UNIT => 'unit',
                 RoomMapItemsService::TYPE_PAINT => 'paint_add',
@@ -362,7 +388,7 @@ class SocketOnOpenCallback extends AbstractSocketCallback
                 $team !== \App\Enums\TeamEnum::ADMIN,
                 fn ($query) => $query
                     ->where('team', $team)
-                    ->when($isPlayerRoomMap, function ($query) use ($roomMap) {
+                    ->when($isPlayerRoomMap && !$isSharedPlanningRoom, function ($query) use ($roomMap) {
                         $query->whereHas('roomMaps', function (Builder $roomMapQuery) use ($roomMap) {
                             $roomMapQuery->where('room_maps.id', $roomMap->id);
                         });

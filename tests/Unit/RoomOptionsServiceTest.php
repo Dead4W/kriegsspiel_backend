@@ -128,4 +128,25 @@ class RoomOptionsServiceTest extends TestCase
         $this->assertArrayHasKey('red', $sanitized['perTeamSettings']);
         $this->assertArrayNotHasKey('blue', $sanitized['perTeamSettings']);
     }
+
+    public function test_personal_maps_share_a_room_only_while_planning(): void
+    {
+        $options = [
+            RoomOptionsService::KEY_IS_PLAYER_ROOM_MAP => true,
+            RoomOptionsService::KEY_SHARED_PLANNING_ROOM => true,
+        ];
+
+        $this->assertTrue(RoomOptionsService::isSharedPlanningRoomEnabled($options, 'planning'));
+        $this->assertFalse(RoomOptionsService::isSharedPlanningRoomEnabled($options, 'war'));
+        $this->assertFalse(RoomOptionsService::isSharedPlanningRoomEnabled($options, 'end'));
+        $this->assertFalse(RoomOptionsService::isSharedPlanningRoomEnabled([
+            RoomOptionsService::KEY_IS_PLAYER_ROOM_MAP => true,
+            RoomOptionsService::KEY_SHARED_PLANNING_ROOM => false,
+        ], 'planning'));
+        $this->assertFalse(RoomOptionsService::isSharedPlanningRoomEnabled([
+            RoomOptionsService::KEY_IS_PLAYER_ROOM_MAP => false,
+            RoomOptionsService::KEY_SHARED_PLANNING_ROOM => true,
+        ], 'planning'));
+        $this->assertFalse(RoomOptionsService::isSharedPlanningRoomEnabled([], 'planning'));
+    }
 }
