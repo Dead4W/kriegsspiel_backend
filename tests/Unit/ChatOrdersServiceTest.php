@@ -89,6 +89,37 @@ class ChatOrdersServiceTest extends TestCase
         $this->assertNull($sanitized);
     }
 
+    public function test_an_author_mark_is_kept_when_every_unit_has_left_the_board(): void
+    {
+        $sanitized = ChatOrdersService::sanitizeWithOwnedUnits([
+            'status' => 'ready',
+            'origin' => 'author',
+            'summary' => 'the ridge',
+            'perUnit' => [['unitId' => 'theirs', 'commands' => [self::move(1, 1)]]],
+        ], self::OWNED);
+
+        $this->assertNotNull($sanitized);
+        $this->assertSame('author', $sanitized['origin']);
+        $this->assertSame('ready', $sanitized['status']);
+        $this->assertSame('the ridge', $sanitized['summary']);
+        $this->assertSame([], $sanitized['perUnit']);
+    }
+
+    public function test_an_author_mark_is_kept_when_no_command_has_a_state(): void
+    {
+        $sanitized = ChatOrdersService::sanitizeWithOwnedUnits([
+            'status' => 'ready',
+            'origin' => 'author',
+            'perUnit' => [[
+                'unitId' => 'u1',
+                'commands' => [['type' => 'move'], ['type' => 'move', 'state' => 'nope']],
+            ]],
+        ], self::OWNED);
+
+        $this->assertSame('author', $sanitized['origin']);
+        $this->assertSame([], $sanitized['perUnit']);
+    }
+
     public function test_an_order_left_with_nothing_to_apply_is_not_stored(): void
     {
         $this->assertNull(ChatOrdersService::sanitizeWithOwnedUnits([

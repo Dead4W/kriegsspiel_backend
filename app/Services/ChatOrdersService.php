@@ -84,11 +84,21 @@ class ChatOrdersService
         $sanitized = array_intersect_key($orders, array_flip(self::ALLOWED_KEYS));
         $sanitized['perUnit'] = self::sanitizePerUnit($orders['perUnit'] ?? null, $ownedUnitIds);
 
-        if (!$sanitized['perUnit']) {
-            return null;
+        if ($sanitized['perUnit']) {
+            return $sanitized;
         }
 
-        return $sanitized;
+        // Units leave the board (dead, removed). The commands for them have
+        // nothing to apply, but an author-marked payload must still be stored
+        // as such: without the mark the leftover text looks like a message
+        // that still needs interpreting.
+        if (($sanitized['origin'] ?? null) === 'author') {
+            $sanitized['perUnit'] = [];
+
+            return $sanitized;
+        }
+
+        return null;
     }
 
     /**
