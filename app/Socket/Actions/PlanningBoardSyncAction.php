@@ -360,7 +360,7 @@ class PlanningBoardSyncAction
             ->get(['data']);
 
         foreach ($items as $item) {
-            $authorId = (int) ((is_array($item->data) ? $item->data['roomMapUserId'] : 0) ?? 0);
+            $authorId = (int) (is_array($item->data) ? ($item->data['roomMapUserId'] ?? 0) : 0);
             if ($authorId > 0) {
                 return $authorId;
             }
@@ -608,7 +608,7 @@ class PlanningBoardSyncAction
             foreach ($teamItems as $item) {
                 $key = $item->type . ':' . $item->item_id;
                 if ($item->type === RoomMapItemsService::TYPE_UNIT && !isset($authorsByKey[$key])) {
-                    $authorId = (int) ((is_array($item->data) ? $item->data['roomMapUserId'] : 0) ?? 0);
+                    $authorId = (int) (is_array($item->data) ? ($item->data['roomMapUserId'] ?? 0) : 0);
                     if ($authorId > 0) {
                         $authorsByKey[$key] = $authorId;
                     }
