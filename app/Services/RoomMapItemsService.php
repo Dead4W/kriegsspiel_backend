@@ -66,4 +66,28 @@ class RoomMapItemsService
 
         return $copyUnit;
     }
+
+    /**
+     * A map transfer carries that side's own force. Opponent markers a player
+     * put down for vision stay on the board that placed them.
+     */
+    public static function isCopyableTeamUnit(mixed $unit, int $roomMapUserId, string $team): bool
+    {
+        if (!is_array($unit)) {
+            return false;
+        }
+        if (($unit['hypothetical'] ?? false) === true) {
+            return false;
+        }
+        if ((string) ($unit['team'] ?? '') !== $team) {
+            return false;
+        }
+
+        $unitType = strtolower((string) ($unit['type'] ?? ''));
+        if (in_array($unitType, ['messenger'], true)) {
+            return false;
+        }
+
+        return (int) ($unit['roomMapUserId'] ?? 0) === $roomMapUserId;
+    }
 }

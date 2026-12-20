@@ -17,6 +17,12 @@ class RoomUnitLimitsService
             return true;
         }
 
+        // A marker for the other side is not part of the force, so it spends
+        // nobody's allowance and is not held to that side's spawn rects.
+        if (($unitData['hypothetical'] ?? false) === true) {
+            return true;
+        }
+
         if ($room->stage === 'planning') {
             /** @var RoomOptionsService $roomOptionsService */
             $roomOptionsService = app(RoomOptionsService::class);
@@ -39,6 +45,61 @@ class RoomUnitLimitsService
 
         $usage = $this->getUsageByTeamAndType($room);
         return (($usage[$team][$unitType] ?? 0) + 1) <= $limit;
+    }
+
+    /**
+     * Whether every side is inside its allowance.
+     *
+     * Spawn already refuses a unit past the limit, but the allowance can be
+     * lowered afterwards, and a board can pick up extra units by other paths.
+     * War must not start on a force the room no longer allows.
+     *
+     * @return list<string>
+     */
+    public function findLimitViolations(Room $room): array
+    {
+        return self::violationsFromUsage(
+            $this->getTeamUnitLimits($room),
+            $this->getUsageByTeamAndType($room),
+        );
+    }
+
+    /**
+     * @param array{red?: array<string, int|null>, blue?: array<string, int|null>} $limits
+     * @param array{red?: array<string, int>, blue?: array<string, int>} $usage
+     * @return list<string>
+     */
+    public static function violationsFromUsage(array $limits, array $usage): array
+    {
+        $violations = [];
+
+        foreach ([TeamEnum::RED->value, TeamEnum::BLUE->value] as $team) {
+            foreach ($limits[$team] ?? [] as $unitType => $limit) {
+                $used = (int) ($usage[$team][$unitType] ?? 0);
+                if ($used <= 0) {
+                    continue;
+                }
+                if (!is_int($limit) || $limit <= 0) {
+                    $violations[] = "{$team} {$unitType}: {$used} placed, none allowed";
+                    continue;
+                }
+                if ($used > $limit) {
+                    $violations[] = "{$team} {$unitType}: {$used} placed, limit {$limit}";
+                }
+            }
+        }
+
+        return $violations;
+    }
+
+    public function warStartLimitError(Room $room): ?string
+    {
+        $violations = $this->findLimitViolations($room);
+        if (!$violations) {
+            return null;
+        }
+
+        return 'Cannot start war: unit limits exceeded. ' . implode('; ', $violations);
     }
 
     public function buildUsagePayload(Room $room): array
@@ -106,6 +167,7 @@ class RoomUnitLimitsService
             if (
                 !in_array($team, [TeamEnum::RED->value, TeamEnum::BLUE->value], true)
                 || $unitType === ''
+                || ($unitData['hypothetical'] ?? false) === true
             ) {
                 continue;
             }

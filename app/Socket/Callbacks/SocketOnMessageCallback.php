@@ -10,6 +10,7 @@ use App\Models\RoomUser;
 use App\Services\ChatOrdersService;
 use App\Services\RoomMapItemsService;
 use App\Services\MetricsService;
+use App\Services\PlayerUnitWriteService;
 use App\Services\RoomOptionsService;
 use App\Services\RoomUnitLimitsService;
 use App\Socket\Actions\GetOtherListenersAction;
@@ -115,6 +116,8 @@ class SocketOnMessageCallback extends AbstractSocketCallback
             ->firstOrFail();
 
         \Illuminate\Support\Facades\DB::transaction(function () use (
+            $server,
+            $frame,
             $room,
             $currentConnection,
             $decodedFrameData,
@@ -163,15 +166,19 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                     // Whose unit it is, before anything about where it may
                     // stand. The spawn rects and the unit limits are both
                     // per-team, so without this a red player could lay out the
-                    // blue force inside the blue zone and under the blue
-                    // allowance and pass every remaining check. The umpire is
-                    // exempt: arranging both sides is what an umpire does.
+                    // real blue force inside the blue zone and under the blue
+                    // allowance and pass every remaining check. A hypothetical
+                    // opponent is a marker on this board, not that force. The
+                    // umpire is exempt: arranging both sides is what an umpire
+                    // does.
+                    /** @var PlayerUnitWriteService $playerUnitWriteService */
+                    $playerUnitWriteService = app(PlayerUnitWriteService::class);
                     if (in_array($currentConnection->team, [TeamEnum::RED, TeamEnum::BLUE], true)) {
-                        $storedTeam = is_array($existingUnit?->data)
-                            ? (string) ($existingUnit->data['team'] ?? '')
-                            : '';
-                        $ownedTeam = $isNewUnit ? (string) ($itemData['team'] ?? '') : $storedTeam;
-                        if ($ownedTeam !== $currentConnection->team->value) {
+                        $storedUnit = is_array($existingUnit?->data) ? $existingUnit->data : [];
+                        $mayWrite = $isNewUnit
+                            ? $playerUnitWriteService->playerMayCreate($itemData, $currentConnection->team)
+                            : $playerUnitWriteService->playerMayUpdate($storedUnit, $itemData, $currentConnection->team);
+                        if (!$mayWrite) {
                             if ($isNewUnit) {
                                 $selfUnitRemovals[] = (string) ($itemData['id'] ?? '');
                             } elseif ($existingUnit && is_array($existingUnit->data)) {
@@ -182,6 +189,16 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                             }
                             continue;
                         }
+                        $itemData = $playerUnitWriteService->normalizeHypotheticalFlag(
+                            $itemData,
+                            $currentConnection->team,
+                            $isNewUnit ? null : $storedUnit,
+                        );
+                    } else {
+                        $itemData = $playerUnitWriteService->normalizeHypotheticalFlag(
+                            $itemData,
+                            $currentConnection->team,
+                        );
                     }
 
                     /** @var RoomOptionsService $roomOptionsService */
@@ -209,7 +226,11 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                         $unitTeam = $isNewUnit
                             ? (string) ($itemData['team'] ?? '')
                             : (string) ($existingUnitTeam ?: ($itemData['team'] ?? ''));
-                        if (in_array($unitTeam, [TeamEnum::RED->value, TeamEnum::BLUE->value], true)) {
+                        $isHypotheticalOpponent = ($itemData['hypothetical'] ?? false) === true;
+                        if (
+                            !$isHypotheticalOpponent
+                            && in_array($unitTeam, [TeamEnum::RED->value, TeamEnum::BLUE->value], true)
+                        ) {
                             $isAllowedPosition = $roomOptionsService->isPlanningSpawnPointAllowed(
                                 $room,
                                 $unitTeam,
@@ -932,6 +953,13 @@ class SocketOnMessageCallback extends AbstractSocketCallback
 
                         if ($room->stage !== $nextStage) {
                             if ($room->stage === 'planning' && $nextStage === 'war') {
+                                /** @var RoomUnitLimitsService $roomUnitLimitsService */
+                                $roomUnitLimitsService = app(RoomUnitLimitsService::class);
+                                $limitError = $roomUnitLimitsService->warStartLimitError($room);
+                                if ($limitError !== null) {
+                                    SocketErrorAction::notify($server, (int) $frame->fd, $limitError);
+                                    continue;
+                                }
                                 PlanningBoardSyncAction::freezeTeamBoards($room);
                                 $room->stage = $nextStage;
                                 if ($room->is_bot && $room->war_started_at === null) {
@@ -961,6 +989,10 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                             }
 
                             $allMessages[] = $message;
+                            // The umpire who asked for the flip is not in
+                            // allMessages, and war now waits for this reply
+                            // instead of being applied on the click.
+                            $selfMessages[] = $message;
                             continue;
                         }
                     } else if ($message['type'] === 'messenger_delivery_update') {
@@ -1099,7 +1131,8 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                                     $this->syncUnitsBetweenRoomMaps(
                                         $adminRoomMapId,
                                         (int) $targetRoomMap->id,
-                                        $targetRoomUserId
+                                        $targetRoomUserId,
+                                        (string) $targetRoomMap->team->value
                                     );
 
                                     $targetUnits = RoomMapItem::query()
@@ -1799,7 +1832,8 @@ class SocketOnMessageCallback extends AbstractSocketCallback
      * A player's board carries the enemy units it has spotted, so "it is on my
      * map" is not the same as "it is mine to delete" — and during planning a
      * removal is forwarded to the umpire's board, where deleting the other
-     * side's force would be deleting it for everyone. The umpire is exempt.
+     * side's force would be deleting it for everyone. A hypothetical opponent
+     * is the player's own marker and may be taken off. The umpire is exempt.
      *
      * @param array<int, mixed> $unitIds
      * @return array<int, string>
@@ -1836,10 +1870,12 @@ class SocketOnMessageCallback extends AbstractSocketCallback
             ->whereIn('item_id', $ids)
             ->get();
 
+        /** @var PlayerUnitWriteService $playerUnitWriteService */
+        $playerUnitWriteService = app(PlayerUnitWriteService::class);
         $owned = [];
         foreach ($stored as $item) {
-            $itemTeam = is_array($item->data) ? (string) ($item->data['team'] ?? '') : '';
-            if ($itemTeam === $teamValue) {
+            $itemData = is_array($item->data) ? $item->data : [];
+            if ($playerUnitWriteService->playerMayDelete($itemData, $teamValue)) {
                 $owned[] = (string) $item->item_id;
             }
         }
@@ -1956,14 +1992,15 @@ class SocketOnMessageCallback extends AbstractSocketCallback
     private function syncUnitsBetweenRoomMaps(
         int $firstRoomMapId,
         int $secondRoomMapId,
-        int $roomMapUserId
+        int $roomMapUserId,
+        string $team
     ): void {
         if ($firstRoomMapId <= 0 || $secondRoomMapId <= 0 || $firstRoomMapId === $secondRoomMapId || $roomMapUserId <= 0) {
             return;
         }
 
-        $firstUnits = $this->loadCopyableUnitsForRoomUser($firstRoomMapId, $roomMapUserId);
-        $secondUnits = $this->loadCopyableUnitsForRoomUser($secondRoomMapId, $roomMapUserId);
+        $firstUnits = $this->loadCopyableUnitsForRoomUser($firstRoomMapId, $roomMapUserId, $team);
+        $secondUnits = $this->loadCopyableUnitsForRoomUser($secondRoomMapId, $roomMapUserId, $team);
 
         $this->copyUnitsToRoomMap($firstUnits, $secondRoomMapId);
         $this->copyUnitsToRoomMap($secondUnits, $firstRoomMapId);
@@ -1972,24 +2009,14 @@ class SocketOnMessageCallback extends AbstractSocketCallback
     /**
      * @return RoomMapItem[]
      */
-    private function loadCopyableUnitsForRoomUser(int $roomMapId, int $roomMapUserId): array
+    private function loadCopyableUnitsForRoomUser(int $roomMapId, int $roomMapUserId, string $team): array
     {
         return RoomMapItem::query()
             ->where('room_map_id', $roomMapId)
             ->where('type', RoomMapItemsService::TYPE_UNIT)
             ->get()
-            ->filter(function (RoomMapItem $item) use ($roomMapUserId): bool {
-                $unit = $item->data;
-                if (!is_array($unit)) {
-                    return false;
-                }
-
-                $unitType = strtolower((string) ($unit['type'] ?? ''));
-                if (in_array($unitType, ['messenger'], true)) {
-                    return false;
-                }
-
-                return (int) ($unit['roomMapUserId'] ?? 0) === $roomMapUserId;
+            ->filter(function (RoomMapItem $item) use ($roomMapUserId, $team): bool {
+                return RoomMapItemsService::isCopyableTeamUnit($item->data, $roomMapUserId, $team);
             })
             ->values()
             ->all();

@@ -445,6 +445,12 @@ class PlanningBoardSyncAction
         if ($itemId === '') {
             return;
         }
+        if (
+            $type === RoomMapItemsService::TYPE_UNIT
+            && (string) ($data['team'] ?? '') !== $team->value
+        ) {
+            return;
+        }
 
         foreach (self::playerTeamMaps($room, $team) as $targetRoomMap) {
             if ((int) $targetRoomMap->id === $exceptRoomMapId) {
@@ -636,6 +642,12 @@ class PlanningBoardSyncAction
 
             foreach ($teamMaps as $teamMap) {
                 foreach ($itemsByKey as $item) {
+                    if (
+                        $item->type === RoomMapItemsService::TYPE_UNIT
+                        && (string) (is_array($item->data) ? ($item->data['team'] ?? '') : '') !== $team->value
+                    ) {
+                        continue;
+                    }
                     RoomMapItem::query()->updateOrCreate(
                         [
                             'room_map_id' => $teamMap->id,
