@@ -471,7 +471,7 @@ class SocketOnOpenCallback extends AbstractSocketCallback
                 'author_avatar' => $authorAvatar,
                 'status' => $chatMessage->status,
                 'team' => $chatMessage->team,
-                'text' => $chatMessage->data,
+                'text' => $chatMessage->text,
                 'time' => $chatMessage->ingame_time->format('Y-m-d H:i:s'),
                 'created_at' => $chatMessage->created_at?->format('Y-m-d H:i:s'),
                 'delivered_at' => $chatMessage->delivered_at?->format('Y-m-d H:i:s'),

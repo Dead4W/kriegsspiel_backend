@@ -406,7 +406,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                     $roomChat->route_points = (array) ($message['data']['routePoints'] ?? []);
                     $roomChat->status = $message['data']['status'];
                     $roomChat->team = $message['data']['team'];
-                    $roomChat->data = $message['data']['text'];
+                    $roomChat->text = $message['data']['text'];
                     $roomChat->quoted_message_uuid = $message['data']['quotedMessageId'] ?? null;
                     $roomChat->messenger_id = $message['data']['messengerId'] ?? null;
                     $roomChat->delivery_status = $message['data']['deliveryStatus'] ?? null;
@@ -588,7 +588,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                         continue;
                     }
 
-                    $roomChat->data = $messageText;
+                    $roomChat->text = $messageText;
                     $roomChat->save();
 
                     $chatMessage = [
@@ -600,7 +600,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                             'author_team' => $roomChat->author_team,
                             'author_avatar' => $currentConnection->user?->avatar,
                             'unitIds' => $roomChat->unitIds,
-                            'text' => $roomChat->data,
+                            'text' => $roomChat->text,
                             'time' => $roomChat->ingame_time->format('Y-m-d H:i:s'),
                             'created_at' => $roomChat->created_at?->format('Y-m-d H:i:s'),
                             'delivered_at' => $roomChat->delivered_at?->format('Y-m-d H:i:s'),
@@ -659,7 +659,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                             'author_team' => $roomChat->author_team,
                             'author_avatar' => $currentConnection->user?->avatar,
                             'unitIds' => $roomChat->unitIds,
-                            'text' => $roomChat->data,
+                            'text' => $roomChat->text,
                             'time' => $roomChat->ingame_time->format('Y-m-d H:i:s'),
                             'created_at' => $roomChat->created_at?->format('Y-m-d H:i:s'),
                             'delivered_at' => $roomChat->delivered_at?->format('Y-m-d H:i:s'),
@@ -819,7 +819,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                                     'author_avatar' => $authorAvatar,
                                     'status' => $chatMessage->status,
                                     'team' => $chatMessage->team,
-                                    'text' => $chatMessage->data,
+                                    'text' => $chatMessage->text,
                                     'time' => $chatMessage->ingame_time->format('Y-m-d H:i:s'),
                                     'created_at' => $chatMessage->created_at?->format('Y-m-d H:i:s'),
                                     'delivered_at' => $chatMessage->delivered_at?->format('Y-m-d H:i:s'),
@@ -1005,7 +1005,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                                     ? \App\Models\User::query()->where('id', $authorId)->value('avatar')
                                     : null,
                                 'unitIds' => $roomChat->unitIds,
-                                'text' => $roomChat->data,
+                                'text' => $roomChat->text,
                                 'time' => $roomChat->ingame_time->format('Y-m-d H:i:s'),
                                 'created_at' => $roomChat->created_at?->format('Y-m-d H:i:s'),
                                 'delivered_at' => $roomChat->delivered_at?->format('Y-m-d H:i:s'),
@@ -1147,7 +1147,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                                     ? \App\Models\User::query()->where('id', $authorId)->value('avatar')
                                     : null,
                                 'unitIds' => $roomChat->unitIds,
-                                'text' => $roomChat->data,
+                                'text' => $roomChat->text,
                                 'time' => $roomChat->ingame_time->format('Y-m-d H:i:s'),
                                 'created_at' => $roomChat->created_at?->format('Y-m-d H:i:s'),
                                 'delivered_at' => $roomChat->delivered_at?->format('Y-m-d H:i:s'),
@@ -1949,7 +1949,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
 
     private function isMapSyncCommand(\App\Models\RoomChat $roomChat): bool
     {
-        $text = trim(mb_strtolower((string) ($roomChat->data ?? '')));
+        $text = trim(mb_strtolower((string) ($roomChat->text ?? '')));
         return in_array($text, self::MAP_SYNC_COMMANDS, true);
     }
 

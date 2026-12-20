@@ -25,6 +25,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
  * @property bool $delivered
  * @property \Illuminate\Support\Carbon|null $delivered_at
  * @property TeamEnum $team
+ * @property string $text
  * @property string $data
  * @property \Illuminate\Support\Carbon $ingame_time
  * @property \Illuminate\Support\Carbon|null $created_at
@@ -35,6 +36,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
  * @method static \Illuminate\Database\Eloquent\Builder|RoomChat whereAuthor($value)
  * @method static \Illuminate\Database\Eloquent\Builder|RoomChat whereAuthorTeam($value)
  * @method static \Illuminate\Database\Eloquent\Builder|RoomChat whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder|RoomChat whereText($value)
  * @method static \Illuminate\Database\Eloquent\Builder|RoomChat whereData($value)
  * @method static \Illuminate\Database\Eloquent\Builder|RoomChat whereId($value)
  * @method static \Illuminate\Database\Eloquent\Builder|RoomChat whereIngameTime($value)
@@ -65,6 +67,7 @@ class RoomChat extends Model
         'user_id',
         'team',
         'author',
+        'text',
         'data',
         'quoted_message_uuid',
         'messenger_id',
@@ -93,5 +96,15 @@ class RoomChat extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id', 'id');
+    }
+
+    public function getDataAttribute(): ?string
+    {
+        return $this->attributes['text'] ?? null;
+    }
+
+    public function setDataAttribute($value): void
+    {
+        $this->attributes['text'] = $value;
     }
 }
