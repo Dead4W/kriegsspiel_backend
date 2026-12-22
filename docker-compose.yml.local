@@ -1,6 +1,6 @@
 services:
     db_kriegspiel:
-        image: postgres
+        image: postgres:18
         restart: unless-stopped
         environment:
             - POSTGRES_PASSWORD=${DB_PASSWORD}
