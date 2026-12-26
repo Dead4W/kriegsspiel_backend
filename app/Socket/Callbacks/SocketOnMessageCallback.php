@@ -42,6 +42,10 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                     $t = null;
                     break;
                 } catch (\Throwable $t) {
+                    if ($i < 2 && \App\Support\ConcurrencyError::matches($t)) {
+                        usleep(50_000 * ($i + 1));
+                        continue;
+                    }
                     $metrics->incrementErrorCount();
                     throw $t;
                 }
