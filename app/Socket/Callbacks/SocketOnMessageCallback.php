@@ -8,6 +8,7 @@ use App\Models\RoomMap;
 use App\Models\RoomMapItem;
 use App\Models\RoomUser;
 use App\Services\ChatOrdersService;
+use App\Services\DirectViewOrdersService;
 use App\Services\RoomMapItemsService;
 use App\Services\MetricsService;
 use App\Services\PlayerUnitWriteService;
@@ -1557,84 +1558,8 @@ class SocketOnMessageCallback extends AbstractSocketCallback
 
                     $rawCommands = $payload['commands']
                         ?? (is_array($payload['unit'] ?? null) ? ($payload['unit']['commands'] ?? []) : []);
-                    $rawCommands = is_array($rawCommands) ? $rawCommands : [];
-                    $directViewManagedTypes = ['move', 'attack'];
-                    $directViewCommands = array_values(array_filter(
-                        $rawCommands,
-                        fn ($command) => is_array($command)
-                            && in_array(($command['type'] ?? null), $directViewManagedTypes, true)
-                            && is_array($command['state'] ?? null)
-                    ));
 
-                    $existingCommands = is_array($unitData['commands'] ?? null) ? $unitData['commands'] : [];
-                    $incomingCommandTypes = array_values(array_unique(array_map(
-                        fn ($command) => (string) ($command['type'] ?? ''),
-                        $directViewCommands
-                    )));
-                    $preservedCommands = array_values(array_filter(
-                        $existingCommands,
-                        function ($command) use ($incomingCommandTypes, $directViewManagedTypes) {
-                            if (!is_array($command)) {
-                                return true;
-                            }
-                            $commandType = (string) ($command['type'] ?? '');
-                            if (!$incomingCommandTypes) {
-                                return !in_array($commandType, $directViewManagedTypes, true);
-                            }
-                            return !in_array($commandType, $incomingCommandTypes, true);
-                        }
-                    ));
-                    $normalizedDirectViewCommands = array_map(function ($command) {
-                        $type = (string) ($command['type'] ?? '');
-                        $status = (string) ($command['status'] ?? 'pending');
-                        if (!in_array($status, ['pending', 'running'], true)) {
-                            $status = 'pending';
-                        }
-
-                        if ($type === 'move') {
-                            return [
-                                'type' => 'move',
-                                'status' => $status,
-                                'state' => $command['state'],
-                            ];
-                        }
-
-                        $state = is_array($command['state'] ?? null) ? $command['state'] : [];
-                        $targets = array_values(array_filter(
-                            array_map('strval', is_array($state['targets'] ?? null) ? $state['targets'] : []),
-                            fn ($targetId) => $targetId !== ''
-                        ));
-                        $abilities = array_values(array_filter(
-                            array_map('strval', is_array($state['abilities'] ?? null) ? $state['abilities'] : []),
-                            fn ($ability) => $ability !== ''
-                        ));
-                        $inaccuracyPoint = null;
-                        if (
-                            is_array($state['inaccuracyPoint'] ?? null)
-                            && isset($state['inaccuracyPoint']['x'], $state['inaccuracyPoint']['y'])
-                            && is_numeric($state['inaccuracyPoint']['x'])
-                            && is_numeric($state['inaccuracyPoint']['y'])
-                        ) {
-                            $inaccuracyPoint = [
-                                'x' => (float) $state['inaccuracyPoint']['x'],
-                                'y' => (float) $state['inaccuracyPoint']['y'],
-                            ];
-                        }
-
-                        return [
-                            'type' => 'attack',
-                            'status' => $status,
-                            'state' => [
-                                'targets' => $targets,
-                                'damageModifier' => 1.0,
-                                'radiusModifier' => 1.0,
-                                'abilities' => $abilities,
-                                'inaccuracyPoint' => $inaccuracyPoint,
-                            ],
-                        ];
-                    }, $directViewCommands);
-
-                    $unitData['commands'] = array_values(array_merge($preservedCommands, $normalizedDirectViewCommands));
+                    $unitData['commands'] = DirectViewOrdersService::buildQueue($rawCommands);
                     $unitData['manualEnvironment'] = null;
                     $umpireUnit->data = $unitData;
                     $umpireUnit->save();
