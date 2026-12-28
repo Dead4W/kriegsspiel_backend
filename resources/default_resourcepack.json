@@ -177,7 +177,7 @@
             {
                 "id": "artillery",
                 "title": "Artillery",
-                "tags": ["cant_swim"],
+                "tags": ["cant_swim", "cant_attack_in_building", "cant_attack_in_red_building"],
                 "stats": { "maxHp": 64, "damage": 1, "speed": 80, "takeDamageMod": 1, "attackRange": 4500, "visionRange": 1000, "ammoMax": 32 },
                 "abilities": ["inaccuracy_fire", "throttle"],
                 "formations": ["default"],
