@@ -16,6 +16,12 @@ class RoomOptionsService
     public const KEY_TEAM_BRIEFING = 'teamBriefing';
     public const KEY_PER_TEAM_SETTINGS = 'perTeamSettings';
     public const KEY_TEAM_UNIT_LIMITS = 'teamUnitLimits';
+    /** How the force allowance is counted: per-type limits only, or limits plus a purse. */
+    public const KEY_UNIT_LIMIT_MODE = 'unitLimitMode';
+    public const KEY_TEAM_UNIT_POINTS = 'teamUnitPoints';
+    public const KEY_UNIT_COSTS = 'unitCosts';
+    public const UNIT_LIMIT_MODE_STATIC = 'static';
+    public const UNIT_LIMIT_MODE_SHOP = 'shop';
     public const KEY_TEAM_SPAWN_ZONES = 'teamSpawnZones';
     public const KEY_ACTIVE_ZONES = 'activeZones';
     public const KEY_MISSION = 'mission';
@@ -85,6 +91,13 @@ class RoomOptionsService
             ];
         }
 
+        if (array_key_exists(self::KEY_TEAM_UNIT_POINTS, $sanitized)) {
+            $points = $this->normalizeTeamUnitPoints($sanitized[self::KEY_TEAM_UNIT_POINTS]);
+            $sanitized[self::KEY_TEAM_UNIT_POINTS] = [
+                $teamValue => $points[$teamValue],
+            ];
+        }
+
         if (array_key_exists(self::KEY_TEAM_SPAWN_ZONES, $sanitized)) {
             $zones = $this->normalizeTeamSpawnZones($sanitized[self::KEY_TEAM_SPAWN_ZONES]);
             $sanitized[self::KEY_TEAM_SPAWN_ZONES] = [
@@ -140,6 +153,22 @@ class RoomOptionsService
             );
         }
 
+        if (array_key_exists(self::KEY_UNIT_LIMIT_MODE, $patch)) {
+            $normalized[self::KEY_UNIT_LIMIT_MODE] = $this->normalizeUnitLimitMode(
+                $patch[self::KEY_UNIT_LIMIT_MODE]
+            );
+        }
+        if (array_key_exists(self::KEY_TEAM_UNIT_POINTS, $patch)) {
+            $normalized[self::KEY_TEAM_UNIT_POINTS] = $this->normalizeTeamUnitPoints(
+                $patch[self::KEY_TEAM_UNIT_POINTS]
+            );
+        }
+        if (array_key_exists(self::KEY_UNIT_COSTS, $patch)) {
+            $normalized[self::KEY_UNIT_COSTS] = $this->normalizeUnitCosts(
+                $patch[self::KEY_UNIT_COSTS]
+            );
+        }
+
         if (array_key_exists(self::KEY_TEAM_SPAWN_ZONES, $patch)) {
             $normalized[self::KEY_TEAM_SPAWN_ZONES] = $this->normalizeTeamSpawnZones(
                 $patch[self::KEY_TEAM_SPAWN_ZONES]
@@ -163,6 +192,28 @@ class RoomOptionsService
     public function getTeamUnitLimits(Room $room): array
     {
         return $this->normalizeTeamUnitLimits($room->options[self::KEY_TEAM_UNIT_LIMITS] ?? []);
+    }
+
+    public function isUnitShopEnabled(Room $room): bool
+    {
+        return $this->normalizeUnitLimitMode($room->options[self::KEY_UNIT_LIMIT_MODE] ?? null)
+            === self::UNIT_LIMIT_MODE_SHOP;
+    }
+
+    /**
+     * @return array{red: int, blue: int}
+     */
+    public function getTeamUnitPoints(Room $room): array
+    {
+        return $this->normalizeTeamUnitPoints($room->options[self::KEY_TEAM_UNIT_POINTS] ?? []);
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    public function getUnitCosts(Room $room): array
+    {
+        return $this->normalizeUnitCosts($room->options[self::KEY_UNIT_COSTS] ?? []);
     }
 
     /**
@@ -654,6 +705,44 @@ class RoomOptionsService
             foreach ($teamLimits as $unitType => $limit) {
                 $result[$team][(string) $unitType] = $this->normalizePositiveIntOrNull($limit);
             }
+        }
+
+        return $result;
+    }
+
+    private function normalizeUnitLimitMode(mixed $value): string
+    {
+        return $value === self::UNIT_LIMIT_MODE_SHOP
+            ? self::UNIT_LIMIT_MODE_SHOP
+            : self::UNIT_LIMIT_MODE_STATIC;
+    }
+
+    /**
+     * @return array{red: int, blue: int}
+     */
+    private function normalizeTeamUnitPoints(mixed $value): array
+    {
+        $source = is_array($value) ? $value : [];
+
+        return [
+            TeamEnum::RED->value => $this->normalizePositiveIntOrNull($source[TeamEnum::RED->value] ?? null) ?? 0,
+            TeamEnum::BLUE->value => $this->normalizePositiveIntOrNull($source[TeamEnum::BLUE->value] ?? null) ?? 0,
+        ];
+    }
+
+    /**
+     * The general is never bought, so it has no price to store.
+     *
+     * @return array<string, int>
+     */
+    private function normalizeUnitCosts(mixed $value): array
+    {
+        $result = [];
+        foreach (is_array($value) ? $value : [] as $unitType => $cost) {
+            if ($unitType === RoomUnitLimitsService::GENERAL_TYPE) {
+                continue;
+            }
+            $result[(string) $unitType] = $this->normalizePositiveIntOrNull($cost) ?? 0;
         }
 
         return $result;

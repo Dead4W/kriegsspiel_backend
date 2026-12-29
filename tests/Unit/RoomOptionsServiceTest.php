@@ -149,4 +149,32 @@ class RoomOptionsServiceTest extends TestCase
         ], 'planning'));
         $this->assertFalse(RoomOptionsService::isSharedPlanningRoomEnabled([], 'planning'));
     }
+
+    public function test_shop_settings_are_normalized(): void
+    {
+        $normalized = $this->service->normalizeAdminPatch([
+            'unitLimitMode' => 'shop',
+            'teamUnitPoints' => ['red' => '300', 'blue' => -5],
+            'unitCosts' => ['infantry' => 10, 'militia' => '', 'general' => 50],
+        ]);
+
+        $this->assertSame('shop', $normalized['unitLimitMode']);
+        $this->assertSame(['red' => 300, 'blue' => 0], $normalized['teamUnitPoints']);
+        $this->assertSame(['infantry' => 10, 'militia' => 0], $normalized['unitCosts']);
+        $this->assertSame(
+            'static',
+            $this->service->normalizeAdminPatch(['unitLimitMode' => 'nonsense'])['unitLimitMode']
+        );
+    }
+
+    public function test_a_player_is_never_told_the_other_side_s_points(): void
+    {
+        $sanitized = $this->service->sanitizeOptionsForTeam([
+            'teamUnitPoints' => ['red' => 300, 'blue' => 200],
+            'unitCosts' => ['infantry' => 10],
+        ], 'red');
+
+        $this->assertSame(['red' => 300], $sanitized['teamUnitPoints']);
+        $this->assertSame(['infantry' => 10], $sanitized['unitCosts']);
+    }
 }
