@@ -16,6 +16,7 @@ use App\Services\RoomOptionsService;
 use App\Services\RoomUnitLimitsService;
 use App\Socket\Actions\GetOtherListenersAction;
 use App\Socket\Actions\PlanningBoardSyncAction;
+use App\Socket\Actions\RelayEphemeralMessagesAction;
 use App\Socket\Actions\SocketErrorAction;
 use Carbon\Carbon;
 use OpenSwoole\WebSocket\Frame;
@@ -37,9 +38,30 @@ class SocketOnMessageCallback extends AbstractSocketCallback
 
         $t = null;
         try {
+            $decodedFrameData = @json_decode($frame->data, true);
+
+            // Relayed before the retry loop: it takes no locks, and a retried
+            // transaction must not send the same cursor twice.
+            if (is_array($decodedFrameData['messages'] ?? null)) {
+                [$ephemeral, $rest] = RelayEphemeralMessagesAction::split($decodedFrameData['messages']);
+                if ($ephemeral) {
+                    try {
+                        $isConnected = RelayEphemeralMessagesAction::run($server, (int) $frame->fd, $ephemeral);
+                    } catch (\Throwable $relayError) {
+                        // A lost cursor must not cost the board changes next to it.
+                        report($relayError);
+                        $isConnected = true;
+                    }
+                    if ($isConnected && !$rest) {
+                        return;
+                    }
+                    $decodedFrameData['messages'] = $rest;
+                }
+            }
+
             for ($i = 0; $i < 3; $i++) {
                 try {
-                    $this->run($server, $frame);
+                    $this->run($server, $frame, $decodedFrameData);
                     $t = null;
                     break;
                 } catch (\Throwable $t) {
@@ -72,7 +94,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
         }
     }
 
-    protected function run(Server $server, Frame $frame) {
+    protected function run(Server $server, Frame $frame, mixed $decodedFrameData) {
         /** @var Connection $currentConnection */
         $currentConnection = Connection::query()
             ->where('id', $frame->fd)
@@ -92,8 +114,6 @@ class SocketOnMessageCallback extends AbstractSocketCallback
         $user = $currentConnection->user;
         $user->last_online_at = Carbon::now();
         $user->save();
-
-        $decodedFrameData = @json_decode($frame->data, true);
 
         if ($decodedFrameData === null) {
             $this->error("JSON data invalid");
@@ -125,6 +145,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
             $frame,
             $room,
             $currentConnection,
+            $user,
             $decodedFrameData,
             &$goodMessages,
             &$allMessages,
@@ -135,12 +156,7 @@ class SocketOnMessageCallback extends AbstractSocketCallback
             &$selfUnitRemovals,
         ) {
             if ($currentConnection->team === TeamEnum::SPECTATOR || $room->stage === 'end') {
-                foreach ($decodedFrameData['messages'] as $message) {
-                    if (in_array($message['type'], ['cursor'])) {
-                        $goodMessages[] = $message;
-                    }
-                }
-                // Ignore all messages exclude client
+                // Only the ephemeral messages are accepted, and those are already relayed.
                 return;
             }
             $roomMap = \App\Models\RoomMap::getRoomMapForConnection($currentConnection);
@@ -726,13 +742,6 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                     }
                     $goodMessages[] = $chatMessage;
                     continue;
-                } elseif ($message['type'] === 'cursor') {
-                    $message['data']['team'] = $currentConnection->team->value;
-                    $message['data']['name'] = $currentConnection->user->name;
-                    if (in_array($currentConnection->team, [TeamEnum::BLUE, TeamEnum::RED])) {
-                        // Send to admin/spectator
-                        $messagesByTeam[TeamEnum::ADMIN->value][] = $message;
-                    }
                 } elseif ($message['type'] === 'room_user_ready') {
                     if (!in_array($currentConnection->team, [TeamEnum::BLUE, TeamEnum::RED], true)) {
                         continue;
@@ -773,18 +782,6 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                     $messagesByTeam[TeamEnum::ADMIN->value][] = $readyMessage;
                     $selfMessages[] = $readyMessage;
                     continue;
-                } else if ($message['type'] === 'ruler') {
-                    // Relayed to the same audience as paint, but never stored.
-                    if (!is_array($message['data'] ?? null) || !is_array($message['data']['points'] ?? null)) {
-                        continue;
-                    }
-                    $isSharedForPlayers = $currentConnection->team === TeamEnum::ADMIN
-                        && !empty($message['data']['sharedForPlayers']);
-                    unset($message['data']['sharedForPlayers']);
-                    if ($isSharedForPlayers) {
-                        $allMessages[] = $message;
-                        continue;
-                    }
                 } elseif ($currentConnection->team === TeamEnum::ADMIN) {
                     if ($message['type'] === 'skip_time') {
                         $oldIngameTime = $room->ingame_time->clone();
