@@ -136,7 +136,8 @@
             { "id": "springing", "title": "Skirmish advance", "icon": "S", "multipliers": { "takeDamageMod": 1.2, "speed": 0.5 } },
             { "id": "kneelingVolley", "title": "Kneeling volley", "icon": "K", "multipliers": { "takeDamageMod": 2.0, "damage": 0.9 } },
             { "id": "forceWalking", "title": "Forced march", "icon": "F", "multipliers": { "takeDamageMod": 4.0, "damage": 0.8 } },
-            { "id": "onHorse", "title": "On horseback", "icon": "H", "multipliers": { "takeDamageMod": 8.0, "damage": 0.12, "speed": 1.25, "fatigue": 0.5 } }
+            { "id": "onHorse", "title": "On horseback", "icon": "H", "multipliers": { "takeDamageMod": 8.0, "damage": 0.12, "speed": 1.25, "fatigue": 0.5 } },
+            { "id": "rest", "title": "Camp (rest)", "icon": "/assets/icons/formation/rest.svg", "tags": ["cant_move"], "params": { "changeMinutes": 30, "fatigueRecoveryMult": 2 }, "multipliers": { "damage": 0.5 } }
         ]
     },
     "abilities": {
@@ -156,7 +157,7 @@
                 "tags": ["cant_swim"],
                 "stats": { "maxHp": 64, "damage": 1, "speed": 80, "takeDamageMod": 1, "attackRange": 2000, "visionRange": 1000, "ammoMax": 10 },
                 "abilities": ["double_time_move"],
-                "formations": ["default", "column", "springing", "kneelingVolley", "forceWalking"],
+                "formations": ["default", "column", "springing", "kneelingVolley", "forceWalking", "rest"],
                 "params": {
                     "priorityTargets": 3,
                     "suppressionThreshold": 10,
@@ -171,7 +172,7 @@
                 "stats": { "maxHp": 64, "damage": 0.6, "speed": 80, "takeDamageMod": 1, "attackRange": 2000, "visionRange": 1000, "ammoMax": 10 },
                 "abilities": ["charge", "gallop", "throttle"],
                 "defaultFormation": "onHorse",
-                "formations": ["default", "column", "springing", "kneelingVolley", "forceWalking", "onHorse"],
+                "formations": ["default", "column", "springing", "kneelingVolley", "forceWalking", "onHorse", "rest"],
                 "params": { "priorityTargets": 3, "suppressionThreshold": 10, "renderIcon": "C", "textureUrl": "/assets/units/cavalry.png" }
             },
             {
@@ -180,7 +181,7 @@
                 "tags": ["cant_swim", "cant_attack_in_building", "cant_attack_in_red_building"],
                 "stats": { "maxHp": 64, "damage": 1, "speed": 80, "takeDamageMod": 1, "attackRange": 4500, "visionRange": 1000, "ammoMax": 32 },
                 "abilities": ["inaccuracy_fire", "throttle"],
-                "formations": ["default"],
+                "formations": ["default", "rest"],
                 "params": {
                     "priorityTargets": 1,
                     "suppressionThreshold": 10,
@@ -203,7 +204,7 @@
                 "title": "Marines",
                 "stats": { "maxHp": 64, "damage": 2, "speed": 80, "takeDamageMod": 1, "attackRange": 2000, "visionRange": 1000, "ammoMax": 20 },
                 "abilities": ["double_time_move"],
-                "formations": ["default", "column", "springing", "kneelingVolley", "forceWalking"],
+                "formations": ["default", "column", "springing", "kneelingVolley", "forceWalking", "rest"],
                 "params": { "moraleCheckMod": 2, "fatigueAccumMult": 0.5, "priorityTargets": 3, "suppressionThreshold": 10, "renderIcon": "M", "textureUrl": "/assets/units/marine.png" }
             },
             {
@@ -212,7 +213,7 @@
                 "tags": ["cant_swim"],
                 "stats": { "maxHp": 64, "damage": 0.5, "speed": 80, "takeDamageMod": 1, "attackRange": 2000, "visionRange": 1000, "ammoMax": 5 },
                 "abilities": ["double_time_move"],
-                "formations": ["default", "column", "springing", "kneelingVolley", "forceWalking"],
+                "formations": ["default", "column", "springing", "kneelingVolley", "forceWalking", "rest"],
                 "params": { "moraleCheckMod": -2, "priorityTargets": 3, "suppressionThreshold": 10, "renderIcon": "m", "textureUrl": "/assets/units/militia.png" }
             },
             {
@@ -221,7 +222,7 @@
                 "tags": ["cant_swim"],
                 "stats": { "maxHp": 64, "damage": 16, "speed": 80, "takeDamageMod": 1, "attackRange": 2000, "visionRange": 1000, "ammoMax": 10 },
                 "abilities": [],
-                "formations": ["default"],
+                "formations": ["default", "rest"],
                 "params": { "suppressionThreshold": 10, "renderIcon": "G", "renderWidthMult": 1.05, "textureUrl": "/assets/units/gatling.png" }
             },
             {
@@ -229,7 +230,7 @@
                 "title": "General",
                 "stats": { "maxHp": 64, "damage": 1, "speed": 80, "takeDamageMod": 1, "attackRange": 2000, "visionRange": 1000, "ammoMax": 1 },
                 "abilities": [],
-                "formations": ["default", "column", "springing", "kneelingVolley", "forceWalking"],
+                "formations": ["default", "column", "springing", "kneelingVolley", "forceWalking", "rest"],
                 "params": { "suppressionThreshold": 10, "renderIcon": "★", "renderWidthMult": 1.1, "textureUrl": "/assets/units/general.png" }
             },
             {
