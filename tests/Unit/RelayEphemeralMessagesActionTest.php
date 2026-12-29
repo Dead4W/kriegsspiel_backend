@@ -53,6 +53,54 @@ class RelayEphemeralMessagesActionTest extends TestCase
         $this->assertSame(['name' => 'real', 'team' => 'red'], $messages[0]['data']);
     }
 
+    public function test_selection_follows_the_cursor(): void
+    {
+        $red = $this->connection(TeamEnum::RED);
+        $messages = Relay::prepare(
+            [['type' => 'selection', 'data' => ['name' => 'fake', 'units' => ['red' => ['1']], 'frame' => null]]],
+            $red,
+            $this->room(),
+        );
+        $this->assertSame('real', $messages[0]['data']['name']);
+        foreach ([[TeamEnum::RED, 1], [TeamEnum::ADMIN, 1], [TeamEnum::BLUE, 0]] as [$team, $count]) {
+            $this->assertCount($count, Relay::visibleTo($this->connection($team), $messages, $red, $this->room()));
+        }
+    }
+
+    /** @return string[] ids of the dragged units the recipient receives */
+    private function draggedIds(Connection $from, Connection $to, Room $room): array
+    {
+        $unit = fn (string $id, string $team, int $userId) => [
+            'id' => $id, 'team' => $team, 'roomMapUserId' => $userId, 'frames' => [],
+        ];
+        $messages = Relay::prepare([['type' => 'unit_drag', 'data' => [
+            'units' => [$unit('r1', 'red', 1), $unit('r2', 'red', 2), $unit('b3', 'blue', 3)],
+        ]]], $from, $room);
+        $visible = Relay::visibleTo($to, $messages, $from, $room);
+
+        return array_column($visible[0]['data']['units'] ?? [], 'id');
+    }
+
+    public function test_unit_drag_has_the_audience_of_the_unit_itself(): void
+    {
+        $admin = $this->connection(TeamEnum::ADMIN);
+        $red = $this->connection(TeamEnum::RED, 1);
+        $blue = $this->connection(TeamEnum::BLUE, 3);
+        $planning = $this->room('planning');
+        $personal = $this->room('planning', ['isPlayerRoomMap' => true]);
+
+        $this->assertSame(['r1', 'r2'], $this->draggedIds($red, $admin, $planning));
+        $this->assertSame(['r1', 'r2'], $this->draggedIds($red, $this->connection(TeamEnum::RED, 2), $planning));
+        $this->assertSame([], $this->draggedIds($red, $blue, $planning));
+        $this->assertSame([], $this->draggedIds($red, $this->connection(TeamEnum::RED, 2), $personal));
+        $this->assertSame(['b3'], $this->draggedIds($admin, $blue, $planning));
+        $this->assertSame(['r1'], $this->draggedIds($admin, $red, $personal));
+
+        $this->assertSame([], $this->draggedIds($red, $admin, $this->room('war')));
+        $this->assertSame([], $this->draggedIds($admin, $red, $this->room('war')));
+        $this->assertSame([], $this->draggedIds($this->connection(TeamEnum::SPECTATOR), $admin, $planning));
+    }
+
     public function test_player_audience(): void
     {
         $red = $this->connection(TeamEnum::RED, 1);

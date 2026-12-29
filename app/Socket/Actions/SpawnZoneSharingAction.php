@@ -108,6 +108,32 @@ class SpawnZoneSharingAction
         return $ruler;
     }
 
+    /**
+     * @param array<string, mixed> $selection
+     * @return array<string, mixed> only the side's own units, which stand in its
+     *                              zone while planning, and a frame wholly inside
+     */
+    public static function cutSelection(array $selection, array $rects, TeamEnum $team): array
+    {
+        $ownUnits = $selection['units'][$team->value] ?? null;
+        $selection['units'] = is_array($ownUnits) ? [$team->value => $ownUnits] : [];
+
+        $frame = $selection['frame'] ?? null;
+        $points = is_array($frame) ? [
+            $frame['from'] ?? null,
+            $frame['to'] ?? null,
+            ...array_map(
+                fn ($step) => $step['pos'] ?? null,
+                is_array($frame['path'] ?? null) ? array_values($frame['path']) : [],
+            ),
+        ] : [null];
+        if (!self::areInside($points, $rects)) {
+            $selection['frame'] = null;
+        }
+
+        return $selection;
+    }
+
     private static function areInside(array $points, array $rects): bool
     {
         foreach ($points as $point) {

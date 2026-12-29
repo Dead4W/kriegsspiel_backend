@@ -79,6 +79,21 @@ class SpawnZoneSharingActionTest extends TestCase
         $this->assertSame(20, $this->received('ruler', $removed, $this->room())['removedAt']);
     }
 
+    public function test_selection_is_cut_to_own_units_and_a_frame_inside(): void
+    {
+        $frame = ['from' => self::IN, 'to' => self::IN, 'path' => [['t' => 0, 'pos' => self::IN]]];
+        $selection = ['units' => ['red' => ['r'], 'blue' => ['b']], 'frame' => $frame];
+
+        $inside = $this->received('selection', $selection, $this->room());
+        $this->assertSame([['red' => ['r']], $frame], [$inside['units'], $inside['frame']]);
+
+        foreach ([['to' => self::OUT], ['path' => [['t' => 0, 'pos' => self::OUT]]]] as $outside) {
+            $cut = $this->received('selection', ['frame' => $outside + $frame] + $selection, $this->room());
+            $this->assertNull($cut['frame']);
+        }
+        $this->assertNull($this->received('selection', $selection, $this->room('war')));
+    }
+
     public function test_paint_is_shared_when_the_whole_stroke_is_inside(): void
     {
         $this->assertSame(['red'], Sharing::paintTeams($this->room(), ['points' => [1, 1, 10, 10]]));

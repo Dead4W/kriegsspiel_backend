@@ -10,14 +10,15 @@ use Carbon\Carbon;
 use OpenSwoole\WebSocket\Server;
 
 /**
- * Relays messages that leave no trace on the board (cursor, ruler).
+ * Relays messages that leave no trace on the board (cursor, ruler, selection,
+ * live unit drag; where a dragged unit ends up comes in a usual unit message).
  *
  * They arrive several times a second from every active player, so they skip the
  * transaction and the board handling of SocketOnMessageCallback: reads only.
  */
 class RelayEphemeralMessagesAction
 {
-    private const TYPES = ['cursor', 'ruler'];
+    private const TYPES = ['cursor', 'ruler', 'selection', 'unit_drag'];
 
     /** Presence is still kept, but not written on every pointer move. */
     private const PRESENCE_REFRESH_SECONDS = 60;
@@ -82,7 +83,7 @@ class RelayEphemeralMessagesAction
     }
 
     /**
-     * Drops what the sender may not send and signs cursors with the real author.
+     * Drops what the sender may not send and signs messages with the real author.
      */
     public static function prepare(array $messages, Connection $sender, Room $room): array
     {
@@ -91,7 +92,18 @@ class RelayEphemeralMessagesAction
             if (!is_array($message['data'] ?? null)) {
                 continue;
             }
-            if ($message['type'] === 'cursor') {
+            if ($message['type'] === 'selection' && !is_array($message['data']['units'] ?? null)) {
+                continue;
+            }
+            if ($message['type'] === 'unit_drag') {
+                if ($sender->team === TeamEnum::SPECTATOR || $room->stage === 'end') {
+                    continue;
+                }
+                $message['data'] = self::prepareUnitDrag($message['data'], $sender);
+                if (!$message['data']['units']) {
+                    continue;
+                }
+            } elseif (in_array($message['type'], ['cursor', 'selection'], true)) {
                 $message['data']['team'] = $sender->team->value;
                 $message['data']['name'] = $sender->name;
             } elseif (
@@ -123,12 +135,20 @@ class RelayEphemeralMessagesAction
 
         $visible = [];
         foreach ($messages as $message) {
-            $isCursor = $message['type'] === 'cursor';
+            if ($message['type'] === 'unit_drag') {
+                $message['data'] = self::cutUnitDrag($message['data'], $recipient, $sender, $room, $isOwnAudience);
+                if ($message['data']['units']) {
+                    $visible[] = $message;
+                }
+                continue;
+            }
+
+            $isRuler = $message['type'] === 'ruler';
             // Same audience as paint: the umpire may show a ruler to everyone.
-            $isShared = !$isCursor
+            $isShared = $isRuler
                 && $sender->team === TeamEnum::ADMIN
                 && !empty($message['data']['sharedForPlayers']);
-            if (!$isCursor) {
+            if ($isRuler) {
                 unset($message['data']['sharedForPlayers']);
             }
 
@@ -136,14 +156,74 @@ class RelayEphemeralMessagesAction
                 if (!$spawnRects) {
                     continue;
                 }
-                $message['data'] = $isCursor
-                    ? SpawnZoneSharingAction::cutCursor($message['data'], $spawnRects)
-                    : SpawnZoneSharingAction::cutRuler($message['data'], $spawnRects);
+                $message['data'] = match ($message['type']) {
+                    'cursor' => SpawnZoneSharingAction::cutCursor($message['data'], $spawnRects),
+                    'ruler' => SpawnZoneSharingAction::cutRuler($message['data'], $spawnRects),
+                    'selection' => SpawnZoneSharingAction::cutSelection(
+                        $message['data'],
+                        $spawnRects,
+                        $recipient->team,
+                    ),
+                };
             }
             $visible[] = $message;
         }
 
         return $visible;
+    }
+
+    /** A player may only move the units of their own side. */
+    private static function prepareUnitDrag(array $drag, Connection $sender): array
+    {
+        $isPlayerSender = in_array($sender->team, [TeamEnum::RED, TeamEnum::BLUE], true);
+        $drag['units'] = array_values(array_filter(
+            is_array($drag['units'] ?? null) ? $drag['units'] : [],
+            fn ($unit) => is_array($unit)
+                && is_string($unit['id'] ?? null)
+                && is_array($unit['frames'] ?? null)
+                && (!$isPlayerSender || ($unit['team'] ?? null) === $sender->team->value),
+        ));
+
+        return $drag;
+    }
+
+    /**
+     * Same audience as the unit message itself: PlanningBoardSyncAction copies
+     * units between the players and the umpire only while planning, and a
+     * personal board receives only the units of its owner.
+     */
+    private static function cutUnitDrag(
+        array $drag,
+        Connection $recipient,
+        Connection $sender,
+        Room $room,
+        bool $isOwnAudience,
+    ): array {
+        if ($isOwnAudience) {
+            return $drag;
+        }
+
+        $isUmpireSide = in_array($recipient->team, [TeamEnum::ADMIN, TeamEnum::SPECTATOR], true);
+        if ($room->stage !== 'planning' || ($sender->team !== TeamEnum::ADMIN && !$isUmpireSide)) {
+            return ['units' => []] + $drag;
+        }
+        if ($isUmpireSide) {
+            return $drag;
+        }
+
+        $options = (array) $room->options;
+        $hasPersonalMap = ($options['isPlayerRoomMap'] ?? false)
+            && !RoomOptionsService::isSharedPlanningRoomEnabled($options, $room->stage);
+        $drag['units'] = array_values(array_filter(
+            $drag['units'],
+            fn (array $unit) => ($unit['team'] ?? null) === $recipient->team->value
+                && (!$hasPersonalMap || (
+                    $recipient->room_map_user_id !== null
+                    && (int) ($unit['roomMapUserId'] ?? 0) === (int) $recipient->room_map_user_id
+                )),
+        ));
+
+        return $drag;
     }
 
     /** Those who share the sender's board. */
