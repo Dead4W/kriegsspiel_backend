@@ -774,7 +774,17 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                     $selfMessages[] = $readyMessage;
                     continue;
                 } else if ($message['type'] === 'ruler') {
-                    // pass backend
+                    // Relayed to the same audience as paint, but never stored.
+                    if (!is_array($message['data'] ?? null) || !is_array($message['data']['points'] ?? null)) {
+                        continue;
+                    }
+                    $isSharedForPlayers = $currentConnection->team === TeamEnum::ADMIN
+                        && !empty($message['data']['sharedForPlayers']);
+                    unset($message['data']['sharedForPlayers']);
+                    if ($isSharedForPlayers) {
+                        $allMessages[] = $message;
+                        continue;
+                    }
                 } elseif ($currentConnection->team === TeamEnum::ADMIN) {
                     if ($message['type'] === 'skip_time') {
                         $oldIngameTime = $room->ingame_time->clone();
