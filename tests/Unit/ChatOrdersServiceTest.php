@@ -169,4 +169,18 @@ class ChatOrdersServiceTest extends TestCase
         $this->assertSame('1st battalion', $sanitized['perUnit'][0]['unitLabel']);
         $this->assertSame(['hold the bridge'], $sanitized['perUnit'][0]['notes']);
     }
+
+    public function test_a_contact_script_is_taken_only_by_a_scripted_unit(): void
+    {
+        $script = ['type' => 'contactScript', 'state' => ['script' => 'scout']];
+        $sanitized = ChatOrdersService::sanitizeWithOwnedUnits([
+            'perUnit' => [
+                ['unitId' => 'u1', 'commands' => [$script, self::move(10, 10)]],
+                ['unitId' => 'u2', 'commands' => [$script, self::move(20, 20)]],
+            ],
+        ], self::OWNED, ['u1' => true]);
+
+        $this->assertSame(['contactScript', 'move'], array_column($sanitized['perUnit'][0]['commands'], 'type'));
+        $this->assertSame(['move'], array_column($sanitized['perUnit'][1]['commands'], 'type'));
+    }
 }

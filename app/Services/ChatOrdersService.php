@@ -31,6 +31,9 @@ class ChatOrdersService
         'follow',
     ];
 
+    /** Taken only by a unit raised with the scripted flag. */
+    public const SCRIPT_COMMAND_TYPE = 'contactScript';
+
     /** Keys kept on the payload. Unknown keys are dropped rather than stored. */
     private const ALLOWED_KEYS = [
         'status',
@@ -67,22 +70,32 @@ class ChatOrdersService
 
         // The umpire's board decides ownership; a team's own board can be
         // behind, and is in any case not the authority.
-        return self::sanitizeWithOwnedUnits($orders, self::ownedUnitIds($room, $team));
+        [$ownedUnitIds, $scriptedUnitIds] = self::ownedUnitIds($room, $team);
+
+        return self::sanitizeWithOwnedUnits($orders, $ownedUnitIds, $scriptedUnitIds);
     }
 
     /**
      * The checks themselves, over an already-known set of owned unit ids.
      *
      * @param array<string, bool> $ownedUnitIds
+     * @param array<string, bool> $scriptedUnitIds
      */
-    public static function sanitizeWithOwnedUnits(mixed $orders, array $ownedUnitIds): ?array
-    {
+    public static function sanitizeWithOwnedUnits(
+        mixed $orders,
+        array $ownedUnitIds,
+        array $scriptedUnitIds = [],
+    ): ?array {
         if (!is_array($orders)) {
             return null;
         }
 
         $sanitized = array_intersect_key($orders, array_flip(self::ALLOWED_KEYS));
-        $sanitized['perUnit'] = self::sanitizePerUnit($orders['perUnit'] ?? null, $ownedUnitIds);
+        $sanitized['perUnit'] = self::sanitizePerUnit(
+            $orders['perUnit'] ?? null,
+            $ownedUnitIds,
+            $scriptedUnitIds,
+        );
 
         if ($sanitized['perUnit']) {
             return $sanitized;
@@ -102,16 +115,19 @@ class ChatOrdersService
     }
 
     /**
-     * Unit ids belonging to a team, as the umpire's board has them.
+     * Unit ids belonging to a team, as the umpire's board has them, and which
+     * of those take a contact script.
      *
      * Spectators and the umpire itself own nothing through this path: the
      * umpire edits orders through `chat_orders_update`, which is guarded
      * separately.
+     *
+     * @return array{0: array<string, bool>, 1: array<string, bool>}
      */
     private static function ownedUnitIds(Room $room, TeamEnum $team): array
     {
         if (!in_array($team, [TeamEnum::RED, TeamEnum::BLUE], true)) {
-            return [];
+            return [[], []];
         }
 
         $umpireRoomMapId = (int) RoomMap::query()
@@ -119,10 +135,11 @@ class ChatOrdersService
             ->where('team', TeamEnum::ADMIN)
             ->value('id');
         if ($umpireRoomMapId <= 0) {
-            return [];
+            return [[], []];
         }
 
         $owned = [];
+        $scripted = [];
         $units = RoomMapItem::query()
             ->where('room_map_id', $umpireRoomMapId)
             ->where('type', RoomMapItemsService::TYPE_UNIT)
@@ -134,12 +151,15 @@ class ChatOrdersService
                 continue;
             }
             $owned[(string) $unit->item_id] = true;
+            if (($data['scripted'] ?? false) === true) {
+                $scripted[(string) $unit->item_id] = true;
+            }
         }
 
-        return $owned;
+        return [$owned, $scripted];
     }
 
-    private static function sanitizePerUnit(mixed $perUnit, array $ownedUnitIds): array
+    private static function sanitizePerUnit(mixed $perUnit, array $ownedUnitIds, array $scriptedUnitIds): array
     {
         if (!is_array($perUnit)) {
             return [];
@@ -156,7 +176,7 @@ class ChatOrdersService
                 continue;
             }
 
-            $commands = self::sanitizeCommands($plan['commands'] ?? null);
+            $commands = self::sanitizeCommands($plan['commands'] ?? null, isset($scriptedUnitIds[$unitId]));
             if (!$commands) {
                 continue;
             }
@@ -170,16 +190,20 @@ class ChatOrdersService
         return $plans;
     }
 
-    private static function sanitizeCommands(mixed $commands): array
+    private static function sanitizeCommands(mixed $commands, bool $isScripted): array
     {
         if (!is_array($commands)) {
             return [];
         }
 
+        $allowedTypes = $isScripted
+            ? [...self::ALLOWED_COMMAND_TYPES, self::SCRIPT_COMMAND_TYPE]
+            : self::ALLOWED_COMMAND_TYPES;
+
         return array_values(array_filter(
             $commands,
             fn ($command) => is_array($command)
-                && in_array((string) ($command['type'] ?? ''), self::ALLOWED_COMMAND_TYPES, true)
+                && in_array((string) ($command['type'] ?? ''), $allowedTypes, true)
                 && is_array($command['state'] ?? null),
         ));
     }

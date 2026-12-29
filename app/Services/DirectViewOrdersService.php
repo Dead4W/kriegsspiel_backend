@@ -14,22 +14,29 @@ class DirectViewOrdersService
     /** Command types a player may give directly. The rest travels by courier. */
     public const ALLOWED_COMMAND_TYPES = ['move', 'attack'];
 
+    /** Taken only by a unit raised with the scripted flag. */
+    public const SCRIPT_COMMAND_TYPE = 'contactScript';
+
     private const ALLOWED_STATUSES = ['pending', 'running'];
 
     /**
      * @return array<int, array{type: string, status: string, state: array}>
      */
-    public static function buildQueue(mixed $rawCommands): array
+    public static function buildQueue(mixed $rawCommands, bool $isScripted = false): array
     {
         if (!is_array($rawCommands)) {
             return [];
         }
 
+        $allowedTypes = $isScripted
+            ? [...self::ALLOWED_COMMAND_TYPES, self::SCRIPT_COMMAND_TYPE]
+            : self::ALLOWED_COMMAND_TYPES;
+
         $queue = [];
         foreach ($rawCommands as $command) {
             if (
                 !is_array($command)
-                || !in_array($command['type'] ?? null, self::ALLOWED_COMMAND_TYPES, true)
+                || !in_array($command['type'] ?? null, $allowedTypes, true)
                 || !is_array($command['state'] ?? null)
             ) {
                 continue;

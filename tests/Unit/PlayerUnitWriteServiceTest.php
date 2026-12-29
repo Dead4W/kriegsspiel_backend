@@ -91,4 +91,54 @@ class PlayerUnitWriteServiceTest extends TestCase
 
         $this->assertArrayNotHasKey('hypothetical', $normalized);
     }
+
+    public function test_an_automated_account_may_raise_a_scripted_unit(): void
+    {
+        $unit = ['team' => 'red', 'scripted' => true];
+
+        $this->assertTrue($this->service->normalizeScriptedFlag($unit, TeamEnum::RED, true)['scripted']);
+        $this->assertArrayNotHasKey(
+            'scripted',
+            $this->service->normalizeScriptedFlag($unit, TeamEnum::RED, false),
+        );
+    }
+
+    public function test_only_a_side_raising_its_own_force_may_ask_for_the_scripted_flag(): void
+    {
+        $theirs = ['team' => 'blue', 'scripted' => true, 'hypothetical' => true];
+
+        $this->assertArrayNotHasKey('scripted', $this->service->normalizeScriptedFlag($theirs, TeamEnum::RED, true));
+        $this->assertArrayNotHasKey('scripted', $this->service->normalizeScriptedFlag(
+            ['team' => 'red', 'scripted' => true],
+            TeamEnum::ADMIN,
+            true,
+        ));
+    }
+
+    public function test_the_scripted_flag_does_not_change_after_the_unit_is_raised(): void
+    {
+        $lost = $this->service->normalizeScriptedFlag(['team' => 'red'], TeamEnum::ADMIN, false, ['scripted' => true]);
+        $this->assertTrue($lost['scripted']);
+
+        $gained = $this->service->normalizeScriptedFlag(
+            ['team' => 'red', 'scripted' => true, 'contactScript' => ['script' => 'hold']],
+            TeamEnum::RED,
+            true,
+            ['team' => 'red'],
+        );
+        $this->assertArrayNotHasKey('scripted', $gained);
+        $this->assertArrayNotHasKey('contactScript', $gained);
+    }
+
+    public function test_the_umpire_goes_on_saving_what_a_scripted_unit_is_doing(): void
+    {
+        $saved = $this->service->normalizeScriptedFlag(
+            ['team' => 'red', 'scripted' => true, 'contactScript' => ['script' => 'hold']],
+            TeamEnum::ADMIN,
+            false,
+            ['scripted' => true],
+        );
+
+        $this->assertSame(['script' => 'hold'], $saved['contactScript']);
+    }
 }

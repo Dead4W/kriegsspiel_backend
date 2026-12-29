@@ -101,4 +101,15 @@ class DirectViewOrdersServiceTest extends TestCase
         $this->assertNull($queue[0]['state']['inaccuracyPoint']);
         $this->assertNull($queue[1]['state']['inaccuracyPoint']);
     }
+
+    public function test_a_contact_script_is_taken_only_by_a_scripted_unit(): void
+    {
+        $script = ['type' => 'contactScript', 'state' => ['script' => 'hold']];
+
+        $this->assertSame([], DirectViewOrdersService::buildQueue([$script]));
+        $this->assertSame(
+            [['type' => 'contactScript', 'status' => 'pending', 'state' => ['script' => 'hold']]],
+            DirectViewOrdersService::buildQueue([$script], true),
+        );
+    }
 }

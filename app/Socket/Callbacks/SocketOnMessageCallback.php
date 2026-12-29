@@ -205,6 +205,17 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                             $currentConnection->team,
                         );
                     }
+                    $itemData = $playerUnitWriteService->normalizeScriptedFlag(
+                        $itemData,
+                        $currentConnection->team,
+                        (bool) $user->is_bot,
+                        is_array($existingUnit?->data) ? $existingUnit->data : null,
+                    );
+                    // The message itself is relayed to the other listeners, so
+                    // it may not carry a flag the board did not accept.
+                    if (($itemData['scripted'] ?? false) !== true) {
+                        unset($message['data']['scripted'], $message['data']['contactScript']);
+                    }
 
                     /** @var RoomOptionsService $roomOptionsService */
                     $roomOptionsService = app(RoomOptionsService::class);
@@ -1559,7 +1570,10 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                     $rawCommands = $payload['commands']
                         ?? (is_array($payload['unit'] ?? null) ? ($payload['unit']['commands'] ?? []) : []);
 
-                    $unitData['commands'] = DirectViewOrdersService::buildQueue($rawCommands);
+                    $unitData['commands'] = DirectViewOrdersService::buildQueue(
+                        $rawCommands,
+                        ($unitData['scripted'] ?? false) === true,
+                    );
                     $unitData['manualEnvironment'] = null;
                     $umpireUnit->data = $unitData;
                     $umpireUnit->save();

@@ -100,6 +100,37 @@ class PlayerUnitWriteService
         return $unit;
     }
 
+    /**
+     * Stamp the scripted flag the board is allowed to keep.
+     *
+     * It is decided once, when a side raises the unit, and only an automated
+     * account may ask for it. Every later write, the umpire's included, keeps
+     * what was decided then.
+     */
+    public function normalizeScriptedFlag(
+        array $unit,
+        TeamEnum|string|null $writerTeam,
+        bool $isAutomatedAccount,
+        ?array $stored = null,
+    ): array {
+        $isScripted = $stored !== null
+            ? ($stored['scripted'] ?? false) === true
+            : $isAutomatedAccount
+                && ($unit['scripted'] ?? false) === true
+                && ($unit['hypothetical'] ?? false) !== true
+                && $this->isPlayerTeam($writerTeam)
+                && (string) ($unit['team'] ?? '') === $this->teamValue($writerTeam);
+
+        unset($unit['scripted']);
+        if ($isScripted) {
+            $unit['scripted'] = true;
+        } else {
+            unset($unit['contactScript']);
+        }
+
+        return $unit;
+    }
+
     private function teamValue(TeamEnum|string|null $team): string
     {
         if ($team instanceof TeamEnum) {
