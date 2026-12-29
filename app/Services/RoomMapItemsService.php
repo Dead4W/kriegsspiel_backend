@@ -17,6 +17,7 @@ class RoomMapItemsService
         'type',
         'team',
         'pos',
+        'angle',
         'label',
         'envState',
         'hp',

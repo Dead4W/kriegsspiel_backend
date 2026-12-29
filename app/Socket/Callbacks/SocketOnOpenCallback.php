@@ -348,17 +348,21 @@ class SocketOnOpenCallback extends AbstractSocketCallback
         }
 
         $roomMapItems = RoomMapItem::query()
-            ->where(function (Builder $query) use ($roomMap, $adminRoomMap, $sharedPlanningMapIds) {
+            ->where(function (Builder $query) use ($roomMap, $adminRoomMap, $sharedPlanningMapIds, $team) {
                 if ($sharedPlanningMapIds) {
                     $query->whereIn('room_map_id', $sharedPlanningMapIds);
                 } else {
                     $query->where('room_map_id', $roomMap->id);
                 }
                 if ($adminRoomMap->id !== $roomMap->id) {
-                    $query->orWhere(function (Builder $query) use ($adminRoomMap) {
+                    $query->orWhere(function (Builder $query) use ($adminRoomMap, $team) {
                         $query
                             ->where('room_map_id', $adminRoomMap->id)
-                            ->where('shared', true);
+                            ->where(function (Builder $query) use ($team) {
+                                $query
+                                    ->where('shared', true)
+                                    ->orWhereJsonContains('data->sharedTeams', $team->value);
+                            });
                     });
                 }
             })
@@ -377,9 +381,16 @@ class SocketOnOpenCallback extends AbstractSocketCallback
                 RoomMapItemsService::TYPE_LOG => 'log',
                 default => throw new \Exception("Invalid room map item type: {$roomMapItem['type']}"),
             };
+            $itemData = $roomMapItem['data'];
+            if ($messageType === 'paint_add' && $team !== TeamEnum::ADMIN) {
+                unset($itemData['sharedTeams']);
+                if ($roomMapItem->room_map_id === $adminRoomMap->id) {
+                    $itemData['board'] = TeamEnum::ADMIN->value;
+                }
+            }
             yield [
                 'type' => $messageType,
-                'data' => $roomMapItem['data'],
+                'data' => $itemData,
             ];
         }
 

@@ -18,6 +18,8 @@ use App\Socket\Actions\GetOtherListenersAction;
 use App\Socket\Actions\PlanningBoardSyncAction;
 use App\Socket\Actions\RelayEphemeralMessagesAction;
 use App\Socket\Actions\SocketErrorAction;
+use App\Socket\Actions\SpawnZoneSharingAction;
+use App\Socket\Actions\UmpirePaintCopyAction;
 use Carbon\Carbon;
 use OpenSwoole\WebSocket\Frame;
 use OpenSwoole\WebSocket\Server;
@@ -392,6 +394,17 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                     if (isset($paintData['moveFrames'])) {
                         unset($paintData['moveFrames']);
                     }
+                    // Both are decided here, not by the client.
+                    unset($paintData['sharedTeams']);
+                    $paintData['board'] = UmpirePaintCopyAction::board($room, $currentConnection);
+                    $message['data'] = $paintData;
+                    $spawnZoneTeams = $currentConnection->team === TeamEnum::ADMIN && !$isSharedForPlayers
+                        ? SpawnZoneSharingAction::paintTeams($room, $paintData)
+                        : [];
+                    if ($spawnZoneTeams) {
+                        // Kept with the stroke for those who connect later.
+                        $paintData['sharedTeams'] = $spawnZoneTeams;
+                    }
                     RoomMapItem::query()->updateOrCreate(
                         [
                             'room_map_id' => $roomMap->id,
@@ -422,6 +435,12 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                         $allMessages[] = $message;
                         continue;
                     }
+                    foreach ($spawnZoneTeams as $spawnZoneTeam) {
+                        $messagesByTeam[$spawnZoneTeam][] = $message;
+                    }
+                    if (UmpirePaintCopyAction::add($room, $currentConnection, $paintData)) {
+                        $messagesByTeam[TeamEnum::ADMIN->value][] = $message;
+                    }
                 } elseif ($message['type'] === 'paint_undo') {
                     $id = $message['data']['id'];
                     $roomMapIds = [$roomMap->id];
@@ -447,6 +466,9 @@ class SocketOnMessageCallback extends AbstractSocketCallback
                             RoomMapItemsService::TYPE_PAINT,
                             [(string) $id],
                         );
+                        if (UmpirePaintCopyAction::remove($room, $currentConnection, (string) $id)) {
+                            $messagesByTeam[TeamEnum::ADMIN->value][] = $message;
+                        }
                     }
                 } elseif ($message['type'] === 'chat') {
                     $chatAuthorId = $currentConnection->user_id ?: null;

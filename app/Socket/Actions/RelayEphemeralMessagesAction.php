@@ -115,21 +115,32 @@ class RelayEphemeralMessagesAction
         $isOwnAudience = self::isOwnAudience($recipient, $sender, $room);
         $isPlayerSender = in_array($sender->team, [TeamEnum::RED, TeamEnum::BLUE], true);
         $isUmpireSide = in_array($recipient->team, [TeamEnum::ADMIN, TeamEnum::SPECTATOR], true);
+        // The umpire side sees what players do while the game is on.
+        $isFullyVisible = $isOwnAudience || ($isPlayerSender && $isUmpireSide && $room->stage !== 'end');
+        $spawnRects = $sender->team === TeamEnum::ADMIN && !$isUmpireSide
+            ? SpawnZoneSharingAction::rects($room, $recipient->team)
+            : [];
 
         $visible = [];
         foreach ($messages as $message) {
-            if ($message['type'] === 'cursor') {
-                // The umpire sees player cursors while the game is on.
-                $isVisible = $isOwnAudience || ($isPlayerSender && $isUmpireSide && $room->stage !== 'end');
-            } else {
-                // Same audience as paint: the umpire may show it to everyone.
-                $isShared = $sender->team === TeamEnum::ADMIN && !empty($message['data']['sharedForPlayers']);
+            $isCursor = $message['type'] === 'cursor';
+            // Same audience as paint: the umpire may show a ruler to everyone.
+            $isShared = !$isCursor
+                && $sender->team === TeamEnum::ADMIN
+                && !empty($message['data']['sharedForPlayers']);
+            if (!$isCursor) {
                 unset($message['data']['sharedForPlayers']);
-                $isVisible = $isOwnAudience || $isShared;
             }
-            if ($isVisible) {
-                $visible[] = $message;
+
+            if (!$isFullyVisible && !$isShared) {
+                if (!$spawnRects) {
+                    continue;
+                }
+                $message['data'] = $isCursor
+                    ? SpawnZoneSharingAction::cutCursor($message['data'], $spawnRects)
+                    : SpawnZoneSharingAction::cutRuler($message['data'], $spawnRects);
             }
+            $visible[] = $message;
         }
 
         return $visible;

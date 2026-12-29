@@ -60,4 +60,15 @@ class PlanningBoardSyncActionTest extends TestCase
 
         $this->assertSame(3, $merged['roomMapUserId']);
     }
+
+    public function test_the_umpire_copy_keeps_the_angle(): void
+    {
+        $copy = (new \App\Services\RoomMapItemsService())->buildUnitCopy(
+            ['id' => 'red-line', 'type' => 'infantry', 'team' => 'red', 'angle' => 1.5],
+            \App\Enums\TeamEnum::RED,
+            3,
+        );
+
+        $this->assertSame(1.5, $copy['angle']);
+    }
 }

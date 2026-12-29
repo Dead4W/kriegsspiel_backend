@@ -58,8 +58,8 @@ class RelayEphemeralMessagesActionTest extends TestCase
         $red = $this->connection(TeamEnum::RED, 1);
         $this->assertSame(['cursor', 'ruler'], $this->received($red, $this->connection(TeamEnum::RED, 2), $this->room()));
         $this->assertSame([], $this->received($red, $this->connection(TeamEnum::BLUE, 3), $this->room()));
-        $this->assertSame(['cursor'], $this->received($red, $this->connection(TeamEnum::ADMIN), $this->room()));
-        $this->assertSame(['cursor'], $this->received($red, $this->connection(TeamEnum::SPECTATOR), $this->room()));
+        $this->assertSame(['cursor', 'ruler'], $this->received($red, $this->connection(TeamEnum::ADMIN), $this->room()));
+        $this->assertSame(['cursor', 'ruler'], $this->received($red, $this->connection(TeamEnum::SPECTATOR), $this->room()));
     }
 
     public function test_personal_maps_stay_private(): void
