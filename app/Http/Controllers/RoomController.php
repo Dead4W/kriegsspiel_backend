@@ -433,7 +433,6 @@ class RoomController extends Controller
             $unitsBlue = 0;
             foreach ($snapshot->units as $unit) {
                 if (!isset($unit['hp'])) continue;
-                if ($unit['type'] === 'messenger') continue;
                 $unit['isRetreatState'] = $unit['isRetreatState'] ?? false;
                 if ($unit['team'] === 'red') {
                     $hpRed += $unit['hp'];
