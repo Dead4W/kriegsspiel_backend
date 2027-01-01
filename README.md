@@ -1,3 +1,6 @@
+# LEGACY VERSION USE https://github.com/Dead4W/kriegsspiel_backend_rust instead
+
+
 # Kriegspiel Backend
 
 **Fog of war without fog** — Laravel API and game server for the Kriegspiel tactical wargame.
